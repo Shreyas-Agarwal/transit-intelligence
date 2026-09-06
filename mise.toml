@@ -38,6 +38,18 @@ dir = "domains/ingestion/transform"
 usage = "arg \"mode\" default=\"latest\""
 run = "uv run python -m ingestion.transform \"${usage_mode}\""
 
+[tasks."infra:up"]
+description = "Bring up Postgres, MinIO, and Polaris (Iceberg REST catalog) via docker-compose. The one-shot bootstrap jobs (bucket-setup, polaris-bootstrap, polaris-setup) run automatically as dependencies and are safe to re-run — they no-op once already bootstrapped."
+run = "docker compose up -d --wait postgres minio polaris"
+
+[tasks."infra:down"]
+description = "Tear down the docker-compose-managed infra (Postgres, MinIO, Polaris)"
+run = "docker compose down"
+
+[tasks."infra:polaris-bootstrap-catalog"]
+description = "One-time (per environment): create the gtfs_static catalog, bronze/silver/graph namespaces, and the transit_ingestion principal. Safe to re-run — no-ops once infra/polaris/generated-credentials/transit_ingestion.env exists."
+run = "docker compose up polaris-setup"
+
 [tasks."infra:redis"]
 description = "Start the local Redis server"
 run = "sudo systemctl start redis-server"

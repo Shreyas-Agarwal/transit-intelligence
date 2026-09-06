@@ -14,11 +14,131 @@ services:
       - '5432:5432'
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      # Bootstraps a dedicated POLARIS database/schema on first init, alongside
+      # transit_intelligence — see infra/postgres/init/ (no second Postgres
+      # service just for Polaris's metastore).
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U postgres']
       interval: 5s
       timeout: 5s
       retries: 5
+
+  # S3-compatible object store — Iceberg table data/metadata files, plus the
+  # ckan downloader's landing prefix.
+  minio:
+    image: minio/minio:latest
+    container_name: transit-minio
+    restart: always
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - '9000:9000'
+      - '9001:9001'
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ['CMD', 'curl', '--fail', 'http://localhost:9000/minio/health/live']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # One-shot: creates the MinIO bucket Polaris's default catalog storage
+  # location lives under. Runs once per `docker compose up`; safe to re-run
+  # (aws s3 mb against an existing bucket is a no-op here).
+  bucket-setup:
+    image: amazon/aws-cli:2.36.34
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      AWS_ENDPOINT_URL: http://minio:9000
+    entrypoint: '/bin/sh'
+    command:
+      - '-c'
+      - >-
+        aws s3 mb s3://gtfs-lake || true &&
+        aws s3 ls
+
+  # Iceberg REST catalog. Persistence is Postgres-backed (see the `postgres`
+  # service's POLARIS database above) — not the in-memory metastore — so
+  # catalog/table metadata survives a `polaris` container restart; only the
+  # actual data/manifest files live in MinIO.
+  polaris-bootstrap:
+    image: apache/polaris-admin-tool:latest
+    container_name: transit-polaris-bootstrap
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POLARIS_PERSISTENCE_TYPE: relational-jdbc
+      POLARIS_PERSISTENCE_RELATIONAL_JDBC_DATABASE_TYPE: postgresql
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://postgres:5432/POLARIS
+      QUARKUS_DATASOURCE_USERNAME: postgres
+      QUARKUS_DATASOURCE_PASSWORD: postgres
+    command:
+      - 'bootstrap'
+      - '--realm=POLARIS'
+      - '--credential=POLARIS,${POLARIS_ROOT_CLIENT_ID:-root},${POLARIS_ROOT_CLIENT_SECRET:-s3cr3t}'
+
+  polaris:
+    image: apache/polaris:latest
+    container_name: transit-polaris
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+      polaris-bootstrap:
+        condition: service_completed_successfully
+    ports:
+      - '8181:8181' # Iceberg REST + management API
+      - '8182:8182' # health/metrics
+    environment:
+      POLARIS_PERSISTENCE_TYPE: relational-jdbc
+      POLARIS_PERSISTENCE_RELATIONAL_JDBC_DATABASE_TYPE: postgresql
+      POLARIS_PERSISTENCE_RELATIONAL_JDBC_MAX_RETRIES: 5
+      POLARIS_PERSISTENCE_RELATIONAL_JDBC_INITIAL_DELAY_IN_MS: 100
+      POLARIS_PERSISTENCE_RELATIONAL_JDBC_MAX_DURATION_IN_MS: 5000
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://postgres:5432/POLARIS
+      QUARKUS_DATASOURCE_USERNAME: postgres
+      QUARKUS_DATASOURCE_PASSWORD: postgres
+      POLARIS_REALM_CONTEXT_REALMS: POLARIS
+      POLARIS_BOOTSTRAP_CREDENTIALS: POLARIS,${POLARIS_ROOT_CLIENT_ID:-root},${POLARIS_ROOT_CLIENT_SECRET:-s3cr3t}
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      QUARKUS_OTEL_SDK_DISABLED: 'true'
+    healthcheck:
+      test: ['CMD', 'curl', '--fail', 'http://localhost:8182/q/health']
+      interval: 2s
+      timeout: 10s
+      retries: 10
+      start_period: 10s
+
+  # One-shot: creates the gtfs_static catalog (MinIO-backed), the
+  # bronze/silver/graph namespaces, and a least-privilege `transit_ingestion`
+  # principal for the pipeline to actually use (root stays admin-only). See
+  # infra/polaris/create-catalog.sh. Generated app credentials land in
+  # infra/polaris/generated-credentials/ (gitignored).
+  polaris-setup:
+    image: alpine/curl:8.22.0
+    depends_on:
+      polaris:
+        condition: service_healthy
+      bucket-setup:
+        condition: service_completed_successfully
+    environment:
+      ROOT_CLIENT_ID: ${POLARIS_ROOT_CLIENT_ID:-root}
+      ROOT_CLIENT_SECRET: ${POLARIS_ROOT_CLIENT_SECRET:-s3cr3t}
+    volumes:
+      - ./infra/polaris/create-catalog.sh:/create-catalog.sh:ro
+      - ./infra/polaris/generated-credentials:/credentials
+    entrypoint: '/bin/sh'
+    command: ['/create-catalog.sh']
 
   # In-memory store and messaging cache
   redis:
@@ -81,6 +201,8 @@ services:
 
 volumes:
   postgres-data:
+    driver: local
+  minio-data:
     driver: local
   redis-data:
     driver: local

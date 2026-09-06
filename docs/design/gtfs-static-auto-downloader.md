@@ -481,8 +481,10 @@ Still open:
 
 ---
 
+## Next step
 ## Status
 
+Implement this design in the `ckan` crate under `domains/ingestion/` (§§1–7): CKAN-based version detection, the download → verify → extract → validate(archive) → publish pipeline, the manifest/sidecar scheme, symlink management, locking, and recovery.
 **Implemented.** The `ckan` crate under `domains/ingestion/extract/ckan` fully implements this design:
 
 - §§1–7: CKAN-based version detection, download → verify → extract → validate(archive) → Parquet conversion → atomic publish pipeline, manifest/sidecar scheme, symlink management.
