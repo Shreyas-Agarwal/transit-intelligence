@@ -3,6 +3,7 @@
 
 	import ComparePanel from '#lib/components/ComparePanel.svelte';
 	import Header from '#lib/components/Header.svelte';
+	import RunPanel from '#lib/components/RunPanel.svelte';
 	import {
 		BAND_HOURS,
 		BAND_LABELS,
@@ -22,7 +23,13 @@
 	let network: Network | undefined = $state.raw();
 	let map: NetworkMap | undefined = $state.raw();
 	let byMode = $state(false);
-	let comparing = $state(false);
+	const VIEWS = [
+		{ id: 'network', label: 'Network' },
+		{ id: 'compare', label: 'Compare' },
+		{ id: 'run', label: 'Run' }
+	] as const;
+	let view = $state<(typeof VIEWS)[number]['id']>('network');
+	const comparing = $derived(view === 'compare');
 	let hover: Hover = $state.raw(null);
 	let shown = $state({ stations: 0, links: 0 });
 	let error = $state('');
@@ -47,8 +54,9 @@
 	const rate = (n: number) => (n < 10 ? n.toFixed(1) : Math.round(n).toString());
 
 	onMount(() => {
-		// `/network?view=compare` opens the comparison.
-		comparing = new URLSearchParams(location.search).get('view') === 'compare';
+		// `/network?view=compare` and `?view=run` open those views.
+		const wanted = new URLSearchParams(location.search).get('view');
+		view = VIEWS.find((v) => v.id === wanted)?.id ?? 'network';
 		let gone = false;
 		loadNetwork()
 			.then((loaded) => {
@@ -109,14 +117,20 @@
 
 		<form class="filters" aria-label="Map filters">
 			<div class="plate views" role="group" aria-label="View">
-				<button type="button" aria-pressed={!comparing} onclick={() => (comparing = false)}>
-					Network
-				</button>
-				<button type="button" aria-pressed={comparing} onclick={() => (comparing = true)}>
-					Compare
-				</button>
+				{#each VIEWS as option (option.id)}
+					<button
+						type="button"
+						aria-pressed={view === option.id}
+						onclick={() => {
+							view = option.id;
+							hover = null;
+						}}
+					>
+						{option.label}
+					</button>
+				{/each}
 			</div>
-			{#if !comparing}
+			{#if view === 'network'}
 				<label class="plate">
 					<span class="caps">Mode</span>
 					<select bind:value={filters.mode}>
@@ -151,6 +165,8 @@
 
 		{#if comparing && map}
 			<ComparePanel onDraw={draw} />
+		{:else if view === 'run' && map}
+			<RunPanel {map} />
 		{/if}
 
 		{#if error}
@@ -162,7 +178,7 @@
 			<div class="plate notice" role="status">Loading the network…</div>
 		{/if}
 
-		<div class="bottom" class:beside={comparing}>
+		<div class="bottom" class:beside={comparing} hidden={view === 'run'}>
 			{#if hover}
 				<div class="plate card">
 					{#if hover.kind === 'change'}
@@ -331,6 +347,9 @@
 		align-items: flex-start;
 		gap: 8px;
 		pointer-events: none;
+	}
+	.bottom[hidden] {
+		display: none;
 	}
 	.views {
 		display: flex;

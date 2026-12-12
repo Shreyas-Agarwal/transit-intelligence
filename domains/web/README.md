@@ -4,7 +4,7 @@ The site: a home page and the network map, built as static files with SvelteKit
 ([ADR 0013](../../docs/architecture/adr/0013-adopt-polyglot-domain-driven-monorepo-architecture.md#amendments)).
 There is no basemap, and nothing is loaded from another server
 ([ADR 0018](../../docs/architecture/adr/0018-web-application-and-map-context.md)). The network view
-needs no backend; the Compare view calls [the API](../api/README.md) under `/api`.
+needs no backend; the Compare and Run views call [the API](../api/README.md) under `/api`.
 
 ## Run it
 
