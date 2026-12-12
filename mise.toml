@@ -11,9 +11,8 @@ gitleaks = "8.30.1"
 vale = "3.17.1"
 actionlint = "1.7.12"
 # markdownlint-cli2 is the one governance tool without a standalone binary —
-# it's an npm package, which is why `node` reappears below. This is a single
-# pinned CLI installed via mise's npm backend, not a TypeScript workspace: no
-# package.json, no lockfile, nothing for any domain to depend on.
+# it's an npm package installed via mise's npm backend. `node` is also what
+# domains/web builds with; its packages live in that domain's own manifest.
 node = "24"
 "npm:markdownlint-cli2" = "0.23.2"
 
@@ -37,6 +36,11 @@ description = "Run the GTFS-S transform stage: validate a Bronze snapshot, deriv
 dir = "domains/ingestion/transform"
 usage = "arg \"mode\" default=\"latest\""
 run = "uv run python -m ingestion.transform \"${usage_mode}\""
+
+[tasks."web:dev"]
+description = "Run the web app's dev server on http://localhost:5173 (domains/web/README.md)"
+dir = "domains/web"
+run = "make dev"
 
 [tasks."infra:redis"]
 description = "Start the local Redis server"
