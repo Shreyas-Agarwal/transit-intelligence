@@ -2,11 +2,11 @@
 
 Real-time observability and operational analytics for public transportation networks.
 
-> **Pre-1.0.** Core services are under active development and are not yet integrated end to end. The repository is public to support open discussion of the architecture and design — see [Development Status](#development-status) below before attempting to run it.
+> **Version 1.0.0.** Phase 1 is delivered: the download, the network model, the map, the timetable comparer and the scheduled-vehicle animation run end to end on one machine. Nothing is deployed yet; deployment is coming. See [Running Locally](#running-locally) and [Development Status](#development-status).
 
 Transit Intelligence models a transit network as a temporal graph driven by immutable event streams, exposing how delays, congestion, and instability propagate across the network as they happen.
 
-The platform targets live Swiss public transportation data, with Zürich as its primary deployment target. Today, ingestion runs against static GTFS datasets; live GTFS-RT integration is still ahead — see [Development Status](#development-status).
+Real-time operation is still the goal. Today the platform works from scheduled timetables (static GTFS) for Zürich. The next phase runs the same pipeline over all of Switzerland and lets you choose a city, to show that the code generalises before live GTFS-RT data is added. See [Current Direction](#current-direction).
 
 ---
 
@@ -17,6 +17,18 @@ Most transit software is built for passengers: journey planning, ETAs, ticketing
 Public transit systems are tightly coupled. A single delayed tram doesn't stay isolated — it propagates: platforms crowd, signal priorities shift, following vehicles slip, transfers break, and the disruption spreads outward through the network. Operators and engineers studying this behavior have had no equivalent of the observability tooling that exists for distributed software systems — no event timeline, no replay, no propagation graph, no reliability metrics.
 
 Transit Intelligence treats a transit network the way modern infrastructure treats a distributed system: as a set of observable, replayable services. It answers questions standard transit apps don't ask — which routes are unstable, which stations bottleneck the network, how far a single delay travels before it dissipates, and how quickly the system recovers.
+
+---
+
+## Current Direction
+
+Real-time GTFS-RT for one city and static GTFS for many cities exercise different things, and the order between them is deliberate.
+
+- **Both** need the same data engineering and network science: a typed, validated model of stations, connections and timetables.
+- **Many cities, static** test what one city cannot: whether the data model is standard enough to take feeds from different publishers and countries, and whether the architecture is reusable without city-specific forks. It needs little infrastructure: batch jobs over files.
+- **One city, real time** adds what schedules cannot: observed operations next to planned ones, dynamic network behaviour, and distributed-systems work. It also adds standing infrastructure (a continuous poller, an event ledger, a join service) that is harder to run and to deploy.
+
+Generalising first means real time later joins onto a model that already works for many networks, not one shaped around Zürich. Delay cascades can be studied on the scheduled timetable in the meantime, at platform level. The reasoning and the new phase order are in the [December 2026 roadmap rebaseline](docs/roadmap/rebaseline-2026-12.md).
 
 ---
 
@@ -54,9 +66,10 @@ Transit Intelligence models a transit network as a distributed operational syste
 
 ## System Architecture
 
-Today the platform is a local batch pipeline: a Rust downloader collects the static feed and a
-Python transform turns it into a typed network model on disk. A web front end and a real-time path
-are next. [ARCHITECTURE.md](docs/ARCHITECTURE.md) shows what is built and what is planned.
+Today the platform runs on one machine. A Rust downloader collects the static feed, a Python
+transform turns it into a typed network model on disk, a read-only API serves timetables from it,
+and a SvelteKit site shows the map, the comparer and the animation. The real-time path is designed
+but deferred. [ARCHITECTURE.md](docs/ARCHITECTURE.md) shows what is built and what is planned.
 
 ## Technology Stack
 
@@ -64,9 +77,10 @@ are next. [ARCHITECTURE.md](docs/ARCHITECTURE.md) shows what is built and what i
 | --- | --- | --- |
 | Acquisition | Rust | In use |
 | Transformation and network model | Python, Polars, Parquet | In use |
-| Frontend | SvelteKit, TypeScript, MapLibre GL, DuckDB WASM | In progress |
-| Real-time ledger | Redpanda | Poller written, not verified |
-| Live join service | Undecided | Planned |
+| API | Python, FastAPI, Polars | In use |
+| Frontend | SvelteKit, TypeScript, MapLibre GL, DuckDB WASM | In use |
+| Real-time ledger | Redpanda | Poller written, not verified; deferred |
+| Live join service | Undecided | Planned; deferred |
 
 Decisions are recorded in the [Architecture Decision Records](docs/architecture/adr/README.md).
 
@@ -96,7 +110,8 @@ transit-intelligence/
 │   ├── ingestion/
 │   │   ├── extract/        # Rust: ckan (static), realtime, service-alerts
 │   │   └── transform/      # Python: Bronze to Silver, network model
-│   └── web/                # SvelteKit: home page and network map
+│   ├── api/                # Python: read-only API over Silver timetables
+│   └── web/                # SvelteKit: home page, network map, comparer, animation
 ├── docs/
 │   ├── architecture/       # ADRs and C4 diagrams
 │   ├── design/             # How components work
@@ -109,28 +124,46 @@ transit-intelligence/
 
 ---
 
+## Running Locally
+
+Install the toolchain in `mise.toml` (`mise install`), then from the repository root:
+
+```bash
+mise run ingestion:gtfs-static    # download the latest Swiss static feed into data/bronze
+mise run ingestion:transform      # build Silver and the Zürich network; peaks at about 3 GB of memory
+cd domains/ingestion/transform && uv run python -m ingestion.transform.export_web \
+  --out ../../web/static/data --facts ../../web/src/lib/facts.json && cd -
+mise dev                          # site and API together: http://localhost:5173
+```
+
+Each domain's README has more detail: [transform](domains/ingestion/transform/README.md), [API](domains/api/README.md), [web](domains/web/README.md).
+
+---
+
 ## Development Status
 
-Transit Intelligence is pre-1.0. The sections above describe the target architecture; the table below reflects what is actually implemented today.
+Transit Intelligence is at version 1.0.0: Phase 1 (Zürich) is delivered. The capabilities above describe the target; the table below is what works today.
+
+The platform version follows the roadmap phase. Phase 2 will be 2.0.0, because it changes the Silver data contract. Package versions and the Silver contract version are versioned separately.
 
 | Component | Status |
 | --- | --- |
 | Static feed download | Working |
 | Silver transform and station network with edge geometry | Working |
-| Web map and home page | Working locally, not deployed |
-| Timetable comparer on the network page | Working locally, not deployed |
-| Scheduled-vehicle animation | Working locally, not deployed |
-| Real-time ingestion and join | Poller written, not verified |
+| Web map and home page | Working locally |
+| Timetable comparer on the network page | Working locally |
+| Scheduled-vehicle animation | Working locally |
+| Deployment | Not yet; coming soon |
+| Real-time ingestion and join | Poller written, not verified; deferred |
 
-Real-time work comes next. `mise dev` starts the site and its API together.
-
-This repository is public to support discussion and review of the architecture rather than to invite local deployment at this stage. The `ingestion` service can be run and inspected independently.
+Next is Phase 2: the whole Swiss network, with cities chosen as views of it. See the [roadmap](docs/roadmap/!readme.md).
 
 ---
 
 ## Documentation
 
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md): what is built and what is planned
+- [Roadmap](docs/roadmap/!readme.md): phases, sprint records and the [December 2026 rebaseline](docs/roadmap/rebaseline-2026-12.md)
 - [Architecture Decision Records](docs/architecture/adr/README.md): decisions in force, and retired ones
 - [Runbooks](docs/runbooks/) — running and inspecting individual services in their current state
 - [AGENTS.md](AGENTS.md) — guidelines for human-agent coordination in this repository
@@ -148,11 +181,12 @@ These repositories evaluate architectural alternatives that inform, but are inte
 
 ## Future Platform Capabilities
 
-- **Multimodal network expansion** — intercity rail, regional rail, buses, and ferry routes alongside existing tram coverage
+- **Real-time observability** — live vehicle positions, delay propagation and replay, joined onto the generalised network model
+- **National and multi-city networks** — all of Switzerland, then European, Indian and other networks, through one pipeline
+- **Network history** — how a network and its scheduled services change between feed versions
 - **Passenger pressure modeling** — inferred transfer pressure, station saturation, and recovery elasticity layered onto the existing operational graph
 - **External system integration** — airport schedules and large-event calendars as upstream pressure sources for downstream congestion
-- **Cross-network portability** — architecture validation against additional transit topologies beyond the initial deployment
-- **Propagation and resilience research** — cascading failure analysis, fragility scoring, and disruption simulation built on top of the observability layer
+- **Propagation and resilience research** — delay cascades on the scheduled timetable first, then cascading failure analysis, fragility scoring, and disruption simulation built on top of the observability layer
 
 ---
 

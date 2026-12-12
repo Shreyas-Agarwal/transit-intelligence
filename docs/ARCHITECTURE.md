@@ -19,7 +19,7 @@ graph LR
 
 The pipeline runs locally as batch processes over files. The network view reads exported files in
 the browser; comparing two days and animating one ask a
-read-only API ([ADR 0019](architecture/adr/0019-comparison-api.md)). There is no database server
+read-only API ([ADR 0019](architecture/adr/0019-comparison-api.md)). No database server is involved
 ([ADR 0014](architecture/adr/0014-local-first-durable-state-gtfs-static-downloader.md)).
 
 | Part | Where | Reference |
@@ -32,6 +32,10 @@ read-only API ([ADR 0019](architecture/adr/0019-comparison-api.md)). There is no
 | Service alerts (stub) | `domains/ingestion/extract/service-alerts` | none |
 
 ## Planned
+
+Next is national scale: Silver for the whole Swiss network, with a city chosen as a view of it
+rather than built by the pipeline ([December 2026 roadmap rebaseline](roadmap/rebaseline-2026-12.md)).
+The real-time path below is still the goal, and is deferred until that is done.
 
 ```mermaid
 graph LR

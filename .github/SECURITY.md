@@ -1,6 +1,6 @@
 # Security Policy
 
-Transit Intelligence is a public, pre-1.0 repository, not yet published or deployed anywhere production traffic depends on it. This policy is intentionally lightweight — it'll grow if and when that changes.
+Transit Intelligence is a public repository that runs locally. It is not yet deployed anywhere production traffic depends on it. This policy is intentionally lightweight — it'll grow if and when that changes.
 
 ## Reporting a Vulnerability
 
