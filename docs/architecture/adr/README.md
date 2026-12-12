@@ -31,6 +31,7 @@ Numbers are never reused.
 | [0016](0016-silver-reliability-model.md) | Silver reliability model | Accepted |
 | [0017](0017-edge-geometry.md) | Edge geometry | Accepted |
 | [0018](0018-web-application-and-map-context.md) | Web app, its dependencies and map context data | Accepted |
+| [0019](0019-comparison-api.md) | FastAPI service that compares timetables | Proposed |
 
 ## Retired
 
