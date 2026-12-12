@@ -1,0 +1,16 @@
+{
+  "snapshot": "gtfs_fp2026_20261210",
+  "contract_version": "3",
+  "stations": 1580,
+  "edges": 4808,
+  "weight_rows": 132955,
+  "static_snapshots": 9,
+  "first_snapshot": "gtfs_fp2026_20260801",
+  "last_snapshot": "gtfs_fp2026_20261210",
+  "region": {
+    "min_lat": 47.32,
+    "max_lat": 47.46,
+    "min_lon": 8.44,
+    "max_lon": 8.63
+  }
+}
