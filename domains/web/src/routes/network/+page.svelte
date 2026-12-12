@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 
+	import ComparePanel from '#lib/components/ComparePanel.svelte';
 	import Header from '#lib/components/Header.svelte';
 	import {
 		BAND_HOURS,
@@ -10,6 +11,7 @@
 		WEEKDAYS,
 		type Filters
 	} from '#lib/data/filters.ts';
+	import type { Diff } from '#lib/data/comparison.ts';
 	import { loadNetwork, type Network } from '#lib/data/network.ts';
 	import { NetworkMap, type Hover } from '#lib/map/NetworkMap.ts';
 	import { buildDots, buildLines, CLASS_BREAKS, MODES, modeSlot } from '#lib/map/weights.ts';
@@ -19,14 +21,24 @@
 	let network: Network | undefined = $state.raw();
 	let map: NetworkMap | undefined = $state.raw();
 	let byMode = $state(false);
+	let comparing = $state(false);
 	let hover: Hover = $state.raw(null);
 	let shown = $state({ stations: 0, links: 0 });
 	let error = $state('');
+
+	const SEGMENT_LABELS = {
+		added: 'New link',
+		removed: 'No longer served',
+		changed: 'On a changed line',
+		same: 'No change'
+	} as const;
 
 	const names = $derived(new Map(network?.stations.map((s) => [s.key, s.name])));
 	const rate = (n: number) => (n < 10 ? n.toFixed(1) : Math.round(n).toString());
 
 	onMount(() => {
+		// `/network?view=compare` opens the comparison.
+		comparing = new URLSearchParams(location.search).get('view') === 'compare';
 		let gone = false;
 		loadNetwork()
 			.then((loaded) => {
@@ -43,6 +55,11 @@
 	});
 
 	$effect(() => map?.setByMode(byMode));
+
+	const draw = (diff: Diff | null) => {
+		hover = null;
+		void map?.showDiff(diff);
+	};
 
 	const modeKeys = $derived.by(() => {
 		const present = new Set((network?.modes ?? []).map(modeSlot));
@@ -80,36 +97,50 @@
 		<div class="map" bind:this={container}></div>
 
 		<form class="filters" aria-label="Map filters">
-			<label class="plate">
-				<span class="caps">Mode</span>
-				<select bind:value={filters.mode}>
-					<option value="all">All</option>
-					{#each network?.modes ?? [] as mode (mode)}
-						<option value={mode}>{mode[0]?.toUpperCase()}{mode.slice(1)}</option>
-					{/each}
-				</select>
-			</label>
-			<label class="plate">
-				<span class="caps">Band</span>
-				<select bind:value={filters.band}>
-					{#each ['all', ...BANDS] as const as band (band)}
-						<option value={band}>{BAND_LABELS[band]}</option>
-					{/each}
-				</select>
-			</label>
-			<label class="plate">
-				<span class="caps">Weekday</span>
-				<select bind:value={filters.weekday}>
-					{#each WEEKDAYS as day (day.value)}
-						<option value={day.value}>{day.label}</option>
-					{/each}
-				</select>
-			</label>
-			<label class="plate">
-				<input type="checkbox" bind:checked={byMode} />
-				<span>Colour by mode</span>
-			</label>
+			<div class="plate views" role="group" aria-label="View">
+				<button type="button" aria-pressed={!comparing} onclick={() => (comparing = false)}>
+					Network
+				</button>
+				<button type="button" aria-pressed={comparing} onclick={() => (comparing = true)}>
+					Compare
+				</button>
+			</div>
+			{#if !comparing}
+				<label class="plate">
+					<span class="caps">Mode</span>
+					<select bind:value={filters.mode}>
+						<option value="all">All</option>
+						{#each network?.modes ?? [] as mode (mode)}
+							<option value={mode}>{mode[0]?.toUpperCase()}{mode.slice(1)}</option>
+						{/each}
+					</select>
+				</label>
+				<label class="plate">
+					<span class="caps">Band</span>
+					<select bind:value={filters.band}>
+						{#each ['all', ...BANDS] as const as band (band)}
+							<option value={band}>{BAND_LABELS[band]}</option>
+						{/each}
+					</select>
+				</label>
+				<label class="plate">
+					<span class="caps">Weekday</span>
+					<select bind:value={filters.weekday}>
+						{#each WEEKDAYS as day (day.value)}
+							<option value={day.value}>{day.label}</option>
+						{/each}
+					</select>
+				</label>
+				<label class="plate">
+					<input type="checkbox" bind:checked={byMode} />
+					<span>Colour by mode</span>
+				</label>
+			{/if}
 		</form>
+
+		{#if comparing && map}
+			<ComparePanel onDraw={draw} />
+		{/if}
 
 		{#if error}
 			<div class="plate notice" role="alert">
@@ -120,10 +151,16 @@
 			<div class="plate notice" role="status">Loading the network…</div>
 		{/if}
 
-		<div class="bottom">
+		<div class="bottom" class:beside={comparing}>
 			{#if hover}
 				<div class="plate card">
-					{#if hover.kind === 'station'}
+					{#if hover.kind === 'change'}
+						<strong>{hover.segment.names[0]} – {hover.segment.names[1]}</strong>
+						<span>{SEGMENT_LABELS[hover.segment.state]}</span>
+						{#if hover.segment.lines.length}
+							<span>Changed lines: {hover.segment.lines.join(', ')}</span>
+						{/if}
+					{:else if hover.kind === 'station'}
 						<strong>{hover.station.name}</strong>
 						<span>{rate(hover.station.departures)} departures per hour</span>
 					{:else}
@@ -139,32 +176,50 @@
 				</div>
 			{/if}
 			<div class="plate legend">
-				{#if byMode}
-					<span class="caps">Mode</span>
-					{#each modeKeys as slot (slot)}
+				{#if comparing}
+					{#each Object.entries(SEGMENT_LABELS) as [state, label] (state)}
 						<span class="key">
 							<svg width="22" height="10" aria-hidden="true">
-								<path d="M1 5H21" style="stroke: var(--m-{slot}); stroke-width: 3" />
+								<path
+									d="M1 5H21"
+									style="stroke: var(--{state === 'same'
+										? 'w1'
+										: `diff-${state}`}); stroke-width: {state === 'same'
+										? 1
+										: 3}; stroke-dasharray: {state === 'removed' ? '5 3' : 'none'}"
+								/>
 							</svg>
-							{slot[0]?.toUpperCase()}{slot.slice(1)}
+							{label}
 						</span>
 					{/each}
-					<span class="break"></span>
-				{/if}
-				<span class="caps">Trips per hour, busier direction</span>
-				{#each [`under ${CLASS_BREAKS[0]}`, `${CLASS_BREAKS[0]}–${CLASS_BREAKS[1]}`, `${CLASS_BREAKS[1]}–${CLASS_BREAKS[2]}`, `${CLASS_BREAKS[2]} and more`] as label, i (label)}
-					<span class="key">
-						<svg width="22" height="10" aria-hidden="true">
-							<path d="M1 5H21" style="stroke: var(--w{i}); stroke-width: var(--sw{i})" />
-						</svg>
-						{label}
-					</span>
-				{/each}
-				{#if network}
-					<span class="count" aria-live="polite">
-						{shown.stations.toLocaleString('en')} stations · {shown.links.toLocaleString('en')} links
-						· snapshot {network.meta.snapshot.slice(-8)}
-					</span>
+				{:else}
+					{#if byMode}
+						<span class="caps">Mode</span>
+						{#each modeKeys as slot (slot)}
+							<span class="key">
+								<svg width="22" height="10" aria-hidden="true">
+									<path d="M1 5H21" style="stroke: var(--m-{slot}); stroke-width: 3" />
+								</svg>
+								{slot[0]?.toUpperCase()}{slot.slice(1)}
+							</span>
+						{/each}
+						<span class="break"></span>
+					{/if}
+					<span class="caps">Trips per hour, busier direction</span>
+					{#each [`under ${CLASS_BREAKS[0]}`, `${CLASS_BREAKS[0]}–${CLASS_BREAKS[1]}`, `${CLASS_BREAKS[1]}–${CLASS_BREAKS[2]}`, `${CLASS_BREAKS[2]} and more`] as label, i (label)}
+						<span class="key">
+							<svg width="22" height="10" aria-hidden="true">
+								<path d="M1 5H21" style="stroke: var(--w{i}); stroke-width: var(--sw{i})" />
+							</svg>
+							{label}
+						</span>
+					{/each}
+					{#if network}
+						<span class="count" aria-live="polite">
+							{shown.stations.toLocaleString('en')} stations · {shown.links.toLocaleString('en')} links
+							· snapshot {network.meta.snapshot.slice(-8)}
+						</span>
+					{/if}
 				{/if}
 				<span class="key">
 					<svg width="22" height="10" aria-hidden="true">
@@ -258,6 +313,37 @@
 		align-items: flex-start;
 		gap: 8px;
 		pointer-events: none;
+	}
+	.views {
+		display: flex;
+		gap: 4px;
+		padding: 4px;
+		pointer-events: auto;
+	}
+	.views button {
+		border: 0;
+		padding: 0 10px;
+		min-height: 28px;
+		background: transparent;
+		color: var(--ink);
+		font:
+			500 14px 'Inter Tight',
+			system-ui,
+			sans-serif;
+		cursor: pointer;
+	}
+	.views button[aria-pressed='true'] {
+		background: var(--ink);
+		color: var(--on-ink);
+	}
+	/* Clear of the comparison panel; below it on a narrow screen the legend is hidden. */
+	.beside {
+		left: 422px;
+	}
+	@media (max-width: 800px) {
+		.beside {
+			display: none;
+		}
 	}
 	.card {
 		display: grid;

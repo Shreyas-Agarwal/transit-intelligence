@@ -59,6 +59,12 @@
 	--m-ferry: #3d8fe0;
 	--m-funicular: #c28d00;
 	--m-other: #8c8c88;
+
+	/* The comparison of two days, which shows no delays. Checked for
+	   colour-blind separation on this surface; removed is also dashed. */
+	--diff-added: #1f6fd0;
+	--diff-removed: #d55e00;
+	--diff-changed: #a8469c;
 }
 
 :root[data-theme='dark'] {
@@ -91,6 +97,9 @@
 	--m-ferry: #1aa3c8;
 	--m-funicular: #b8960b;
 	--m-other: #6a6a66;
+	--diff-added: #3d8fe0;
+	--diff-removed: #d9660f;
+	--diff-changed: #b95aa8;
 }
 
 body {
