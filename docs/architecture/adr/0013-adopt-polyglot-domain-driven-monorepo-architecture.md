@@ -204,13 +204,13 @@ If it belongs to a bounded context — even if other domains use the same langua
 The web frontend is **SvelteKit**, built as a static site, in TypeScript. MapLibre GL draws the map
 and DuckDB WASM reads the Parquet ([ADR 0012](0012-browser-local-self-service-analytics-studio.md)).
 
-* **Why:** the project needs a pre-rendered home page and an interactive network page, with no
+- **Why:** the project needs a pre-rendered home page and an interactive network page, with no
   server rendering. React was assumed from an earlier prototype and never decided; Next.js is built
   around a server this project does not have.
-* **Real-time:** live data will come from a separate service. SvelteKit's own server does not host
+- **Real-time:** live data will come from a separate service. SvelteKit's own server does not host
   it, and its language is decided with that service.
-* **To limit a later change:** data loading sits in one module, map and animation code is plain
+- **To limit a later change:** data loading sits in one module, map and animation code is plain
   TypeScript, and live positions go to the map directly, not through component state.
-* **Cost:** no component sharing with React projects.
+- **Cost:** no component sharing with React projects.
 
 The package's place in the repository and its dependency list are recorded with the map stage.
