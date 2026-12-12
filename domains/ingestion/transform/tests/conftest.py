@@ -12,14 +12,15 @@ N_STOP_TIMES = 2_000_000
 N_SERVICES = 50
 N_AGENCIES = 10
 
-# Every 20th stop is a Zurich stop (ADR 0011's `stop_name` filter), so the
+# Every 20th stop is a Zurich stop (inside the region's coordinate boundary), so the
 # subset builder has a non-trivial (but still bounded) universe to derive from.
 GOOD_STOPS = pl.DataFrame(
     {
         "stop_id": [f"S{i}" for i in range(N_STOPS)],
         "stop_name": [f"Zürich Stop {i}" if i % 20 == 0 else f"Stop {i}" for i in range(N_STOPS)],
-        "stop_lat": [46.5] * N_STOPS,
-        "stop_lon": [7.5] * N_STOPS,
+        # Zurich stops sit inside the default boundary box; the rest are in Bern.
+        "stop_lat": [47.37 if i % 20 == 0 else 46.95 for i in range(N_STOPS)],
+        "stop_lon": [8.54 if i % 20 == 0 else 7.45 for i in range(N_STOPS)],
     }
 )
 GOOD_ROUTES = pl.DataFrame(
@@ -56,7 +57,16 @@ GOOD_AGENCY = pl.DataFrame(
 GOOD_CALENDAR = pl.DataFrame(
     {
         "service_id": [f"SVC{i}" for i in range(N_SERVICES)],
-        "monday": [1] * N_SERVICES,
+        # Strings, exactly as Bronze stores them (the contract parses them).
+        "monday": ["1"] * N_SERVICES,
+        "tuesday": ["1"] * N_SERVICES,
+        "wednesday": ["1"] * N_SERVICES,
+        "thursday": ["1"] * N_SERVICES,
+        "friday": ["1"] * N_SERVICES,
+        "saturday": ["0"] * N_SERVICES,
+        "sunday": ["0"] * N_SERVICES,
+        "start_date": ["20260801"] * N_SERVICES,
+        "end_date": ["20260831"] * N_SERVICES,
     }
 )
 GOOD_CALENDAR_DATES = pl.DataFrame(
@@ -69,7 +79,9 @@ GOOD_CALENDAR_DATES = pl.DataFrame(
 GOOD_FREQUENCIES = pl.DataFrame(
     {
         "trip_id": [f"T{i}" for i in range(0, N_TRIPS, N_TRIPS // 10)],
-        "headway_secs": [600] * 10,
+        "start_time": ["06:00:00"] * 10,
+        "end_time": ["09:00:00"] * 10,
+        "headway_secs": ["600"] * 10,
     }
 )
 

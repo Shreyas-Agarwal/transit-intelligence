@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 import polars as pl
 
+from .contract import MAX_QUARANTINE_RATIO, analyze
 from .tables import Tables, as_lazy
 
 REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
@@ -18,7 +19,19 @@ REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
     "routes": ("route_id",),
     "trips": ("trip_id", "route_id"),
     "stop_times": ("trip_id", "stop_id", "stop_sequence"),
+    # Optional tables: if present, these columns are what the model relies on.
+    "calendar": ("service_id", "start_date", "end_date"),
+    "calendar_dates": ("service_id", "date", "exception_type"),
+    "frequencies": ("trip_id", "start_time", "end_time", "headway_secs"),
+    "transfers": ("from_stop_id", "to_stop_id"),
 }
+
+# (table, column) that must be unique — an ambiguous key corrupts every join.
+UNIQUE_KEYS: tuple[tuple[str, str], ...] = (
+    ("stops", "stop_id"),
+    ("routes", "route_id"),
+    ("trips", "trip_id"),
+)
 
 # ADR 0011's documented order-of-magnitude row counts (nationwide feed),
 # bounded to roughly 10x either side — "a sane order of magnitude", not just
@@ -29,6 +42,15 @@ ROW_COUNT_RANGE: dict[str, tuple[int, int]] = {
     "trips": (100_000, 10_000_000),
     "stop_times": (1_000_000, 100_000_000),
 }
+
+# Links that real feeds routinely get slightly wrong. Dangling rows here are
+# ignored at use and reported as warnings — they never reject a snapshot.
+# (child_table, child_column, parent_table, parent_column)
+SOFT_REFERENTIAL_INTEGRITY: tuple[tuple[str, str, str, str], ...] = (
+    ("transfers", "from_stop_id", "stops", "stop_id"),
+    ("transfers", "to_stop_id", "stops", "stop_id"),
+    ("frequencies", "trip_id", "trips", "trip_id"),
+)
 
 # (child_table, child_column, parent_table, parent_column)
 REFERENTIAL_INTEGRITY: tuple[tuple[str, str, str, str], ...] = (
@@ -52,6 +74,9 @@ class CheckFailure:
 class ValidationReport:
     snapshot_version: str
     failures: list[CheckFailure] = field(default_factory=list)
+    # Defects that were tolerated (quarantined / nulled / ignored). Surfaced so
+    # tolerance is never silent.
+    warnings: list[CheckFailure] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:
@@ -59,6 +84,9 @@ class ValidationReport:
 
     def add(self, table: str, check: str, detail: str) -> None:
         self.failures.append(CheckFailure(table, check, detail))
+
+    def warn(self, table: str, check: str, detail: str) -> None:
+        self.warnings.append(CheckFailure(table, check, detail))
 
 
 class ValidationFailed(Exception):
@@ -99,6 +127,104 @@ def _check_table(table: str, lf: pl.LazyFrame, report: ValidationReport) -> None
                 f"{rows} rows outside expected [{min_rows}, {max_rows}] "
                 "(ADR 0011 order-of-magnitude bound)",
             )
+
+
+def _check_unique_keys(tables: dict[str, pl.LazyFrame], report: ValidationReport) -> None:
+    for table, col in UNIQUE_KEYS:
+        lf = tables.get(table)
+        if lf is None or col not in lf.collect_schema().names():
+            continue
+        total, distinct = (
+            lf.select(pl.len().alias("n"), pl.col(col).n_unique().alias("u"))
+            .collect(engine="streaming")
+            .row(0)
+        )
+        if distinct != total:
+            report.add(table, "unique_key", f"{total - distinct} duplicate {col} value(s)")
+
+
+def _check_parse(table: str, lf: pl.LazyFrame, report: ValidationReport) -> None:
+    """Contract tolerance: a few unparseable rows are quarantined (warning); too
+    many reject the snapshot. Unparseable optional values are nulled (warning)."""
+    parsed = analyze(table, lf)
+    if parsed is None:
+        return
+    if parsed.quarantined_rows:
+        ratio = parsed.quarantined_rows / max(parsed.rows, 1)
+        detail = (
+            f"{parsed.quarantined_rows} of {parsed.rows} row(s) have an unparseable required value"
+        )
+        if ratio > MAX_QUARANTINE_RATIO:
+            report.add(table, "type_parse", f"{detail} ({ratio:.4%} > {MAX_QUARANTINE_RATIO:.2%})")
+        else:
+            report.warn(table, "quarantined_rows", f"{detail}; excluded from Silver")
+    for col, count in parsed.nulled_values.items():
+        report.warn(
+            table, "unparseable_value", f"{col}: {count} value(s) could not be parsed; set to null"
+        )
+
+
+def _soft_referential_integrity(tables: dict[str, pl.LazyFrame], report: ValidationReport) -> None:
+    for child_table, child_col, parent_table, parent_col in SOFT_REFERENTIAL_INTEGRITY:
+        child, parent = tables.get(child_table), tables.get(parent_table)
+        if child is None or parent is None:
+            continue
+        if (
+            child_col not in child.collect_schema().names()
+            or parent_col not in parent.collect_schema().names()
+        ):
+            continue
+        orphans = (
+            child.select(pl.col(child_col))
+            .drop_nulls()
+            .join(
+                parent.select(pl.col(parent_col).alias(child_col)).unique(),
+                on=child_col,
+                how="anti",
+            )
+            .select(pl.len())
+            .collect(engine="streaming")
+            .item()
+        )
+        if orphans:
+            report.warn(
+                child_table,
+                "dangling_reference",
+                f"{orphans} {child_col} value(s) not found in {parent_table}.{parent_col}; ignored",
+            )
+
+
+def _service_coverage(tables: dict[str, pl.LazyFrame], report: ValidationReport) -> None:
+    """Trips whose service has no calendar information can't be scheduled."""
+    trips, cal, cal_dates = (
+        tables.get("trips"),
+        tables.get("calendar"),
+        tables.get("calendar_dates"),
+    )
+    if trips is None or "service_id" not in trips.collect_schema().names():
+        return
+    known = [
+        t.select("service_id")
+        for t in (cal, cal_dates)
+        if t is not None and "service_id" in t.collect_schema().names()
+    ]
+    if not known:
+        return
+    missing = (
+        trips.select("service_id")
+        .drop_nulls()
+        .unique()
+        .join(pl.concat(known).unique(), on="service_id", how="anti")
+        .select(pl.len())
+        .collect(engine="streaming")
+        .item()
+    )
+    if missing:
+        report.warn(
+            "trips",
+            "service_without_calendar",
+            f"{missing} service_id(s) have no calendar or calendar_dates entry; no schedule",
+        )
 
 
 def _check_referential_integrity(tables: dict[str, pl.LazyFrame], report: ValidationReport) -> None:
@@ -144,7 +270,11 @@ def validate_snapshot(snapshot_version: str, tables: Tables) -> ValidationReport
     lazy = as_lazy(tables)
     for table, lf in lazy.items():
         _check_table(table, lf, report)
+        _check_parse(table, lf, report)
 
+    _check_unique_keys(lazy, report)
     _check_referential_integrity(lazy, report)
+    _soft_referential_integrity(lazy, report)
+    _service_coverage(lazy, report)
 
     return report
