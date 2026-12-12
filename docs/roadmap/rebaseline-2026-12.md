@@ -175,5 +175,5 @@ These stay on the roadmap without a phase:
 
 1. Where real time, passenger pressure, perturbation and simulation fit once Phase 2 is done.
 2. Hosting, still undecided from Phase 1.
-3. Sprint breakdown and dates for Phase 2.
+3. Sprint breakdown for Phase 2 after [Sprint 07](phase-2/sprint-07/sprint-spec.md).
 4. Which Swiss cities start the list.

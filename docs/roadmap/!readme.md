@@ -118,7 +118,7 @@ This phase validates:
 - operators, agencies and networks as separate concepts
 - a pipeline that handles the volume within a fixed memory budget
 
-The detailed plan and exit criteria are in the [December 2026 rebaseline](rebaseline-2026-12.md#phase-2-switzerland).
+The detailed plan and exit criteria are in the [December 2026 rebaseline](rebaseline-2026-12.md#phase-2-switzerland). Sprints are listed in [Phase 2 sprints](phase-2/!README.md).
 
 ---
 
@@ -395,7 +395,7 @@ A phase folder is created when its first sprint is planned.
 
 ## Current Active Development Focus
 
-Phase 1 is closed and Phase 2 is being planned. Current work is focused on:
+Phase 1 is closed and Phase 2 has started with [Sprint 07](phase-2/sprint-07/sprint-spec.md). Current work is focused on:
 
 - rebaselining the plan and the system for national scale ([December 2026 rebaseline](rebaseline-2026-12.md))
 - national, region-free Silver within the 3 GB memory budget
