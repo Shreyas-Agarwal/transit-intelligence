@@ -346,3 +346,15 @@ Verify graph traversal correctness.
 * Recovery optimization
 
 These will be evaluated later.
+
+---
+
+## Status (2026-12-13)
+
+| Objective | Status | Evidence |
+| --- | --- | --- |
+| 1. Analytical data profiling | Done | `docs/research/gtfs-analytical-profiling.md` |
+| 2. Semantic model v1 | Done | `docs/design/transit-semantic-model.md` |
+| 3. Network representation ADR | Drafted (Proposed, awaiting acceptance) | ADR 0015, "Transit Network Representation and the Silver Data Contract" (numbered 0015 — 0014 is taken) |
+| 4. Network construction pipeline | Done, beyond spec | station graph, weights, transfers; regenerable via `ingestion:transform` |
+| 5. Baseline network analytics | Done | degree, connected components, shortest-path validation (+ PageRank, betweenness) |

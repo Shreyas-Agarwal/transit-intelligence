@@ -43,83 +43,70 @@ For each snapshot, `transform_snapshot`:
 It has no knowledge of loading, SCD Type 2 persistence, PostgreSQL, or any
 other downstream consumer — that's out of scope for this stage.
 
-### Silver artifacts
+### The Silver data contract
 
-Same flat, one-file-per-table convention as Bronze, just filtered/derived —
-with one exception: `stops` is a fact table, so it isn't filtered. Every
-bronze stop is kept and tagged with a `stop_type` column (`internal` /
-`boundary` / `external`, see `subset.py`); `internal_stops` is the actual
-Zurich-only subset that `trip_ids`, `trips`, `routes`, etc. are derived from.
+Everything below is governed by [ADR 0015](../../../docs/architecture/adr/0015-transit-network-representation-and-silver-data-contract.md)
+(contract version `2`, written to every output's `contract.json`). In brief:
+
+* **Typed** (`contract.py`). Bronze is raw strings; Silver has `Float64` coordinates,
+  `Date`s, `Boolean` weekday flags, small ints, and GTFS times as `Int32` **seconds since
+  the service-day start** in `*_secs` columns (hours may exceed 24, so never a clock time).
+* **Strict on structure, tolerant on content.** A missing required column, duplicate primary
+  key or broken core foreign key rejects the snapshot. A row with an unparseable *required*
+  value is **quarantined** (raw copy under `quarantine/`, counted; the snapshot is rejected
+  only above 0.1% of a table). Unparseable optional values become null; dangling
+  `transfers`/`frequencies` references are ignored. Every tolerated defect is listed in
+  `contract.json` (`warnings`, `diagnostics`) — nothing is dropped silently.
+* **Identifiers** (`ids.py`). Natural GTFS ids (`stop_id`, `trip_id`, `route_id`, `didok`)
+  are never rewritten — GTFS-RT refers to them. Derived 53-bit keys sit beside them:
+  `stop_key`, `station_key`, `line_key`, `edge_key` (BLAKE2b, pinned by tests, collision-checked).
+* **Boundary** (`subset.py:ZurichConfig`): a coordinate bounding box, not a name prefix.
+
+### Silver artifacts (`data/silver/static/<version>/`)
+
+`stops` is a fact table (every Bronze stop kept, tagged `stop_type` = `internal` /
+`boundary` / `external`, plus `station_id`, `station_key`, `stop_key`). The rest is the
+region's slice.
 
 ```text
-stops.parquet                internal_stops.parquet      trip_ids.parquet
-trips.parquet                internal_trips.parquet      crossing_trips.parquet
-routes.parquet               internal_routes.parquet     crossing_routes.parquet   mixed_routes.parquet
-stop_times.parquet           internal_stop_times.parquet crossing_stop_times.parquet
-calendar.parquet*            calendar_dates.parquet*     agencies.parquet*         frequencies.parquet*
+stops  stations  internal_stops                    stop_times  internal_stop_times  crossing_stop_times
+trips  trip_ids  internal_trips  crossing_trips    routes (+mode, line_key)  internal_/crossing_/mixed_routes
+service_days     calendar* calendar_dates*  agencies*  frequencies*     contract.json   quarantine/*
 ```
 
-\* only written if the corresponding optional GTFS table was present in the Bronze snapshot.
+\* only if the Bronze snapshot had that table. `service_days` is `(service_id, date)` for every
+date a region-touching service runs (`calendar` + `calendar_dates` exceptions expanded,
+`service_calendar.py`).
 
-### Canonical transit graph (v1)
+### The transit network (`data/silver/graph/<version>/`)
 
-A separate Silver output, rooted at `data/silver/graph/` (not inside
-`data/silver/static/`), built by `graph.py` from the same Bronze snapshot's
-`trips`/`stop_times` and the classified `stops` artifact above:
+Built by `graph.py` from the same snapshot (same versioned + `latest` layout, always derived
+from the version being processed). The canonical model is the **station graph**:
 
 ```text
-data/silver/graph/
-├── <version>/
-│   ├── nodes.parquet
-│   └── edges.parquet
-└── latest -> <version>
+nodes.parquet               one row per non-external station (id, key, name, lat/lon, type, n_stops)
+edges.parquet               directed (source_station, target_station, mode): trip/route/line counts,
+                            avg_daily_trips, mean_runtime_s, distance_m, edge_key
+edge_weights.parquet        (edge_key, dow 1-7, band, trips_per_day, headway_min)
+transfer_edges.parquet      walking links between different stations (min_transfer_time_s)
+node_metrics.parquet        degree, strength, PageRank, betweenness, connected components
+busiest_corridors.parquet   top 200 station pairs by average daily trips
+contract.json               contract version, boundary, row counts, diagnostics, warnings
 ```
 
-Same versioned-snapshot + `latest`-symlink convention as `data/silver/static/`
-(`SilverLayout` is reused as-is, just pointed at a different root —
-`graph_root()` in `silver_paths.py`), and always derived from the exact
-version currently being processed, never from an independently-resolved
-`latest`.
-
-**What it represents.** One node per stop, one directed edge per observed
-consecutive stop-to-stop traversal within a GTFS trip:
-
-* **Nodes** — every `internal` and `boundary` stop from the classified
-  `stops` artifact (`stop_id`, `stop_name`, `stop_lat`, `stop_lon`,
-  `stop_type`). `external` stops are never materialized as nodes.
-* **Edges** — directed, one row per distinct `(source_stop_id,
-  target_stop_id)` pair seen as a consecutive `stop_sequence` step in any
-  trip, aggregated with `route_count` (distinct routes making that exact
-  traversal) and `trip_count` (distinct trips). A trip `A → B → C` produces
-  `A → B` and `B → C`; it is never collapsed with the reverse trip `C → B →
-  A`, which produces its own independent `C → B` and `B → A` edges.
-
-**Why directed.** A transit network isn't symmetric — service frequency,
-direction of travel, and even which platform is served can differ between
-`A → B` and `B → A`. Collapsing the two into one undirected edge would throw
-that away; v1 keeps both so later work (temporal weighting, route-level
-abstraction) has the real topology to start from.
-
-**Why bounded, and how `external` is excluded.** `internal` / `boundary` /
-`external` are the same three-way stop classification `subset.py` already
-computes for the Silver `stops` artifact: `internal` matches the current
-operational scope (today: Zurich, by stop-name prefix); `boundary` is a stop
-outside that scope but reachable by a trip that also touches an `internal`
-stop — where the scoped network meets the rest of the feed; `external` is
-everything else. `graph.py` keeps an edge only when **both** its endpoints are
-non-`external` — so a trip segment `internal → boundary → external` yields
-only the `internal → boundary` edge, and `external → boundary → internal`
-yields only `boundary → internal`. This is why edges are derived from the
-*full* Bronze `trips`/`stop_times` rather than the Zurich-only
-`internal_trips` subset: a trip that enters and leaves the scope multiple
-times, or two `boundary` stops linked only by a trip that never itself
-touches an `internal` stop, still need every one of their in-scope segments
-counted — filtering the trip universe first would silently drop some.
-
-This is deliberately v1: a directed, bounded stop graph meant to be inspected
-and validated before station collapsing, transfer modelling, temporal edge
-weights, route-level abstractions, or other network analytics are layered on
-top of it.
+* **Station roll-up** (`stations.py`): `station_id = coalesce(didok, parent_station, stop_id)`.
+  A hop between two platforms of one station is not an edge.
+* **Bounded**: an edge is kept only when both ends are non-`external`. Edges come from the
+  *full* nationwide `stop_times`, not the region-only subset, so trips that enter and leave the
+  region repeatedly, and boundary-to-boundary hops, are counted correctly.
+* **Weights** (`edge_weights`): for each `(edge, weekday, time band)`, the average number of trips
+  per day over the service calendar — Σ over services of trips × the dates that service runs
+  that weekday ÷ the dates of that weekday with any service. Bands by source departure hour:
+  `night` 0–6, `am_peak` 6–9, `midday` 9–16, `pm_peak` 16–19, `evening` 19–24; headway is
+  band minutes ÷ trips per day.
+* **Analytics** (`analytics.py`): degrees, PageRank, weak/strong components, shortest-path
+  validation on deterministic samples (edges are one hop; triangle inequality), and betweenness
+  (exact up to 2,000 stations, a deterministic pivot sample above — recorded in `diagnostics`).
 
 ## Running it
 
@@ -129,7 +116,17 @@ uv sync
 uv run python -m ingestion.transform            # latest, default
 uv run python -m ingestion.transform latest
 uv run python -m ingestion.transform replay
+uv run python -m ingestion.transform --version gtfs_fp2026_20260801   # one specific snapshot
+
+# How did the region's timetable change between two transformed snapshots?
+uv run python -m ingestion.transform.compare gtfs_fp2026_20260801 gtfs_fp2026_20261210
+uv run python -m ingestion.transform.compare first last
 ```
+
+`compare` (`compare.py`) writes `data/silver/compare/<old>__<new>/` — a `report.md`, a
+`summary.json` and Parquet tables of every changed station, line, edge and trip, plus daily
+service volume over the dates both timetables cover. Both snapshots must be transformed under
+the same contract/boundary first.
 
 Exit code is non-zero if any processed snapshot failed validation.
 
@@ -138,7 +135,7 @@ Exit code is non-zero if any processed snapshot failed validation.
 ```python
 from ingestion import transform
 
-results = transform.run(mode="latest")   # or mode="replay"
+results = transform.run(mode="latest")  # or mode="replay"
 for r in results:
     if not r.validation.passed:
         print(r.snapshot.version, r.validation.failures)
