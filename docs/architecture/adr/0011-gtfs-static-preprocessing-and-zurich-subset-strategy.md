@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted
+Accepted, partly replaced: [ADR 0015](0015-transit-network-representation-and-silver-data-contract.md)
+replaces the stop-name prefix with a coordinate boundary.
 
 ## Date
 

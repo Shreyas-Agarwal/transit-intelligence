@@ -2,11 +2,11 @@
 
 ## Status
 
-Approved
+Accepted (amended 2026-12-13: frontend framework, see [Amendments](#amendments))
 
 ## Supersedes
 
-ADR 0010: Adopt Polyglot Runtime Architecture (TypeScript + Python)
+ADR 0010: Adopt Polyglot Runtime Architecture (TypeScript + Python), since [retired](README.md#retired)
 
 ---
 
@@ -194,3 +194,23 @@ If it belongs to a bounded context — even if other domains use the same langua
 - **New languages generally** — admissible per-domain whenever workload shape argues for them; see "Language Roster Is Open, Not Fixed."
 
 **For checking whether a domain boundary is real**, apply Domain Autonomy directly: try building, testing, linting, and deploying the domain using only its own manifests. If that fails without reaching outside the domain (beyond pinned toolchain versions), the boundary needs fixing before more code is added on top of it.
+
+---
+
+## Amendments
+
+### 2026-12-13: SvelteKit for the frontend
+
+The web frontend is **SvelteKit**, built as a static site, in TypeScript. MapLibre GL draws the map
+and DuckDB WASM reads the Parquet ([ADR 0012](0012-browser-local-self-service-analytics-studio.md)).
+
+* **Why:** the project needs a pre-rendered home page and an interactive network page, with no
+  server rendering. React was assumed from an earlier prototype and never decided; Next.js is built
+  around a server this project does not have.
+* **Real-time:** live data will come from a separate service. SvelteKit's own server does not host
+  it, and its language is decided with that service.
+* **To limit a later change:** data loading sits in one module, map and animation code is plain
+  TypeScript, and live positions go to the map directly, not through component state.
+* **Cost:** no component sharing with React projects.
+
+The package's place in the repository and its dependency list are recorded with the map stage.

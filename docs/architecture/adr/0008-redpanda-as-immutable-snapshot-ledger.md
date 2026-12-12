@@ -2,7 +2,8 @@
 
 ## Status
 
-Approved
+Accepted. The feed is published **unfiltered**; consumers narrow it to the region they need, so
+that nothing is lost to replay.
 
 ## Context
 

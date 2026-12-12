@@ -2,7 +2,9 @@
 
 ## Status
 
-Approved
+Accepted. The 30 s polling decision stands. The implementation details below (a TypeScript worker,
+`protobufjs`, writes to PostgreSQL and DuckDB) are out of date: the poller is the Rust `realtime`
+crate and publishes to Redpanda ([ADR 0008](0008-redpanda-as-immutable-snapshot-ledger.md)).
 
 ## Context
 
