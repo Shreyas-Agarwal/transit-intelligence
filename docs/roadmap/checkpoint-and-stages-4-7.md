@@ -12,14 +12,16 @@ stands on; Stage 7 is the goal.
 
 ## 1. Where we are
 
-**Update, Stage 5 (map frontend):** in progress on `feat/map-frontend`. The home page, the network
+**Update, Stage 5 (map frontend,
+[ADR 0018](../architecture/adr/0018-web-application-and-map-context.md), Accepted):** done. The home page, the network
 map with mode, time band and weekday filters, an optional colour-by-mode view and a light/dark
-switch are built in `domains/web`. Still open: the ADR, and the water and boundary layer.
+switch are built in `domains/web`. The map also draws water, the Zurich city
+boundary and country borders from OpenStreetMap.
 
 **Update, Stage 4 (edge geometry,
 [ADR 0017](../architecture/adr/0017-edge-geometry.md), Accepted):** merged
 (PR #30). All 4,808 edges of 2026-12-10 have a straight line; road- and
-rail-following geometry (v2) is deferred. **Stage 5 is next.**
+rail-following geometry (v2) is deferred.
 
 **Update, Silver hardening (contract version 3,
 [ADR 0016](../architecture/adr/0016-silver-reliability-model.md), Accepted):** merged ahead of
@@ -47,8 +49,7 @@ Stage 4. The bullets below describe the state at the end of Sprint 05.
 
 ### Not started
 
-The map (Stage 5), the scheduled-vehicle animation (6), and everything
-real-time (7). The realtime crate `domains/ingestion/extract/realtime` exists (poller,
+The scheduled-vehicle animation (6) and everything real-time (7). The realtime crate `domains/ingestion/extract/realtime` exists (poller,
 decoder, Redpanda producer) but has **no tests and has never been verified**; the
 `service-alerts` crate is a stub.
 

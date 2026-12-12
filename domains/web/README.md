@@ -2,7 +2,8 @@
 
 The site: a home page and the network map, built as static files with SvelteKit
 ([ADR 0013](../../docs/architecture/adr/0013-adopt-polyglot-domain-driven-monorepo-architecture.md#amendments)).
-There is no backend and no basemap, and nothing is loaded from another server.
+There is no backend and no basemap, and nothing is loaded from another server
+([ADR 0018](../../docs/architecture/adr/0018-web-application-and-map-context.md)).
 
 ## Run it
 
@@ -25,6 +26,15 @@ uv run python -m ingestion.transform.export_web \
 
 `src/lib/facts.json` is committed: the home page is built from it.
 
+## Water and borders
+
+`static/context/context.geojson` is committed and derived from OpenStreetMap (ODbL, see
+[its README](static/context/README.md)). Rebuild it only when the map needs newer shapes:
+
+```bash
+node scripts/fetch-context.mjs
+```
+
 ## Layout
 
 | Path                 | Contents                                            |
@@ -33,3 +43,4 @@ uv run python -m ingestion.transform.export_web \
 | `src/lib/map`        | The map, in plain TypeScript                        |
 | `src/lib/components` | Header, footer and the illustrative hero animation  |
 | `src/routes`         | The two pages                                       |
+| `scripts`            | Builds the context layer                            |
