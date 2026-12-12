@@ -14,5 +14,7 @@ logger.warnOnce = (message, options) => {
 
 export default defineConfig({
 	customLogger: logger,
+	// The API (domains/api) is served from the same origin as the site.
+	server: { proxy: { '/api': 'http://127.0.0.1:8000' } },
 	plugins: [sveltekit({ adapter: adapter() })]
 });

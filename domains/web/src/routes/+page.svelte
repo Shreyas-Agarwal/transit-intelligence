@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatDate } from '#lib/data/dates.ts';
 	import { onMount } from 'svelte';
 
 	import Footer from '#lib/components/Footer.svelte';
@@ -6,7 +7,7 @@
 	import HeroNetwork from '#lib/components/HeroNetwork.svelte';
 	import facts from '#lib/facts.json';
 
-	const snapshot = facts.snapshot.slice(-8);
+	const snapshot = formatDate(facts.snapshot);
 	const count = (n: number) => n.toLocaleString('en');
 
 	let hero: HeroNetwork;
@@ -221,7 +222,7 @@
 					</div>
 					<div style="margin-top:16px;font-size:17px;font-weight:600">Static snapshots</div>
 					<div style="margin-top:4px;font-size:15px;line-height:1.5;color:var(--ink2)">
-						{facts.first_snapshot.slice(-8)} to {facts.last_snapshot.slice(-8)}, each kept as
+						{formatDate(facts.first_snapshot)} to {formatDate(facts.last_snapshot)}, each kept as
 						published.
 					</div>
 				</div>

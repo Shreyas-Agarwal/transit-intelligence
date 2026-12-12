@@ -8,18 +8,33 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { FeatureCollection } from 'geojson';
 
+import type { Diff, DiffSegment } from '../data/comparison';
 import type { Meta } from '../data/network';
 import { placeLabels } from './labels';
 import { laneOffsets, MODES, modeSlot, type Dot, type Line } from './weights';
 
 maplibre.setWorkerUrl(workerUrl);
 
-export type Hover = { kind: 'line'; line: Line } | { kind: 'station'; station: Dot } | null;
+export type Hover =
+	| { kind: 'line'; line: Line }
+	| { kind: 'station'; station: Dot }
+	| { kind: 'change'; segment: DiffSegment }
+	| null;
 
 /** In the mode view a hairline would lose its colour, and lanes need air. */
 const MODE_MIN_WIDTH = 1.4;
 const LANE_GAP = 1;
 const CLOSE_SCALE = 2.2;
+
+/** Drawn in this order, so what was removed stays visible on top. */
+const DIFF_LAYERS = [
+	{ state: 'same', width: 1 },
+	{ state: 'changed', width: 2.6 },
+	{ state: 'added', width: 3.4 },
+	{ state: 'removed', width: 3 }
+] as const;
+const DIFF_IDS = DIFF_LAYERS.map((layer) => `diff-${layer.state}`);
+const NETWORK_IDS = ['lines', 'stations'];
 
 const empty: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
@@ -33,6 +48,12 @@ function theme() {
 		lake: value('--lake'),
 		shore: value('--shore'),
 		mid: value('--mid'),
+		diff: {
+			same: value('--w1'),
+			changed: value('--diff-changed'),
+			added: value('--diff-added'),
+			removed: value('--diff-removed')
+		},
 		lines: [0, 1, 2, 3].map((i) => value(`--w${i}`)),
 		widths: [0, 1, 2, 3].map((i) => Number(value(`--sw${i}`))),
 		modes: [...MODES, 'other'].map((mode) => [mode, value(`--m-${mode}`)] as const)
@@ -58,6 +79,7 @@ export class NetworkMap {
 	private ready: Promise<void>;
 	private loaded = false;
 	private byMode = false;
+	private diff: Diff | null = null;
 	private themeWatch = new MutationObserver(() => {
 		if (this.loaded) this.redraw();
 	});
@@ -74,7 +96,9 @@ export class NetworkMap {
 						data: new URL('/context/context.geojson', location.href).href
 					},
 					lines: { type: 'geojson', data: empty },
-					stations: { type: 'geojson', data: empty }
+					stations: { type: 'geojson', data: empty },
+					diff: { type: 'geojson', data: empty },
+					changedStops: { type: 'geojson', data: empty }
 				},
 				layers: [
 					{ id: 'paper', type: 'background' },
@@ -83,7 +107,16 @@ export class NetworkMap {
 					{ id: 'borders', type: 'line', source: 'context', filter: kind('border') },
 					{ id: 'city', type: 'line', source: 'context', filter: kind('city') },
 					{ id: 'lines', type: 'line', source: 'lines', layout: { 'line-cap': 'round' } },
-					{ id: 'stations', type: 'circle', source: 'stations' }
+					{ id: 'stations', type: 'circle', source: 'stations' },
+					...DIFF_LAYERS.map(({ state }) => ({
+						id: `diff-${state}`,
+						type: 'line' as const,
+						source: 'diff',
+						filter: ['==', ['get', 'state'], state] as maplibre.FilterSpecification,
+						// Round caps would close the gaps of the dashes.
+						layout: { 'line-cap': state === 'removed' ? ('butt' as const) : ('round' as const) }
+					})),
+					{ id: 'changed-stops', type: 'circle', source: 'changedStops' }
 				]
 			},
 			bounds: [
@@ -113,12 +146,16 @@ export class NetworkMap {
 					[x - 4, y - 4],
 					[x + 4, y + 4]
 				],
-				{ layers: ['stations', 'lines'] }
+				{ layers: this.diff ? DIFF_IDS : ['stations', 'lines'] }
 			);
 			const feature = hit.find((f) => f.layer.id === 'stations') ?? hit[0];
 			this.map.getCanvas().style.cursor = feature ? 'pointer' : '';
 			if (!feature) return onHover(null);
 			const index = feature.properties.index as number;
+			if (this.diff) {
+				const segment = this.diff.segments[index];
+				return onHover(segment ? { kind: 'change', segment } : null);
+			}
 			const station = this.dots[index];
 			const line = this.lines[index];
 			if (feature.layer.id === 'stations') onHover(station ? { kind: 'station', station } : null);
@@ -140,6 +177,43 @@ export class NetworkMap {
 				geometry: { type: 'Point', coordinates: [dot.lon, dot.lat] }
 			}))
 		});
+		this.drawLabels();
+	}
+
+	/** Draws a comparison in place of the network; `null` brings the network back. */
+	async showDiff(diff: Diff | null): Promise<void> {
+		await this.ready;
+		const zoomTo = diff?.focus && diff.focus.join() !== this.diff?.focus?.join() && diff.focus;
+		this.diff = diff;
+		for (const id of NETWORK_IDS) {
+			this.map.setLayoutProperty(id, 'visibility', diff ? 'none' : 'visible');
+		}
+		this.map.getSource<maplibre.GeoJSONSource>('diff')?.setData({
+			type: 'FeatureCollection',
+			features: (diff?.segments ?? []).map((segment, index) => ({
+				type: 'Feature',
+				properties: { index, state: segment.state, lane: segment.lane },
+				geometry: { type: 'LineString', coordinates: segment.coordinates }
+			}))
+		});
+		this.map.getSource<maplibre.GeoJSONSource>('changedStops')?.setData({
+			type: 'FeatureCollection',
+			features: (diff?.stops ?? []).map((stop) => ({
+				type: 'Feature',
+				properties: { state: stop.state },
+				geometry: { type: 'Point', coordinates: [stop.lon, stop.lat] }
+			}))
+		});
+		if (zoomTo) {
+			const bounds = new maplibre.LngLatBounds();
+			zoomTo.forEach((point) => bounds.extend(point));
+			// Room on the left for the panel that lists the lines.
+			const wide = this.map.getContainer().clientWidth > 800;
+			this.map.fitBounds(bounds, {
+				padding: { top: 80, bottom: 80, right: 80, left: wide ? 440 : 40 },
+				maxZoom: 13.5
+			});
+		}
 		this.drawLabels();
 	}
 
@@ -239,6 +313,45 @@ export class NetworkMap {
 			14,
 			byClass(widths.map((w) => w * CLOSE_SCALE))
 		]);
+		for (const { state, width } of DIFF_LAYERS) {
+			const id = `diff-${state}`;
+			this.map.setPaintProperty(id, 'line-color', t.diff[state]);
+			this.map.setPaintProperty(id, 'line-offset', [
+				'interpolate',
+				['linear'],
+				['zoom'],
+				10,
+				['*', ['get', 'lane'], 3],
+				14,
+				['*', ['get', 'lane'], 3 * CLOSE_SCALE]
+			]);
+			this.map.setPaintProperty(id, 'line-width', [
+				'interpolate',
+				['linear'],
+				['zoom'],
+				10,
+				width,
+				14,
+				width * CLOSE_SCALE
+			]);
+		}
+		this.map.setPaintProperty('diff-removed', 'line-dasharray', [1.6, 1]);
+		this.map.setPaintProperty('changed-stops', 'circle-radius', 5);
+		this.map.setPaintProperty('changed-stops', 'circle-color', [
+			'match',
+			['get', 'state'],
+			'added',
+			t.diff.added,
+			t.plate
+		]);
+		this.map.setPaintProperty('changed-stops', 'circle-stroke-color', [
+			'match',
+			['get', 'state'],
+			'added',
+			t.plate,
+			t.diff.removed
+		]);
+		this.map.setPaintProperty('changed-stops', 'circle-stroke-width', 2);
 		this.map.setPaintProperty('stations', 'circle-color', t.plate);
 		this.map.setPaintProperty('stations', 'circle-stroke-color', t.ink);
 		this.map.setPaintProperty('stations', 'circle-radius', [
@@ -264,8 +377,11 @@ export class NetworkMap {
 	private drawLabels(): void {
 		this.labels.forEach((label) => label.remove());
 		const { clientWidth, clientHeight } = this.map.getContainer();
+		const named: { name: string; lon: number; lat: number }[] = this.diff
+			? this.diff.stops
+			: this.dots;
 		const placed = placeLabels(
-			this.dots.map((dot) => ({ ...dot, ...this.map.project([dot.lon, dot.lat]) })),
+			named.map((place) => ({ ...place, ...this.map.project([place.lon, place.lat]) })),
 			clientWidth,
 			clientHeight
 		);

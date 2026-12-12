@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { formatDate } from '#lib/data/dates.ts';
 	import facts from '#lib/facts.json';
 
-	const snapshot = facts.snapshot.slice(-8);
+	const snapshot = formatDate(facts.snapshot);
 </script>
 
 <footer style="border-top:2px solid var(--ink)">

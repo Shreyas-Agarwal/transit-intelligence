@@ -59,6 +59,13 @@
 	--m-ferry: #3d8fe0;
 	--m-funicular: #c28d00;
 	--m-other: #8c8c88;
+
+	/* The comparison of two days: green, red and yellow, set apart by lightness
+	   as well as hue. Checked for colour-blind separation on this surface;
+	   removed is also dashed, and every list entry has a symbol. */
+	--diff-added: #12a594;
+	--diff-removed: #b2182b;
+	--diff-changed: #dca300;
 }
 
 :root[data-theme='dark'] {
@@ -91,6 +98,9 @@
 	--m-ferry: #1aa3c8;
 	--m-funicular: #b8960b;
 	--m-other: #6a6a66;
+	--diff-added: #19b3a0;
+	--diff-removed: #d7263d;
+	--diff-changed: #bd9500;
 }
 
 body {

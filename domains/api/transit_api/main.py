@@ -1,0 +1,159 @@
+"""The HTTP API (ADR 0019). `make dev` serves it on http://127.0.0.1:8000,
+with the interactive schema at /docs."""
+
+from __future__ import annotations
+
+import datetime as dt
+from typing import Annotated
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.gzip import GZipMiddleware
+from pydantic import BaseModel
+
+from . import silver
+from .compare import LineChange, Status, compare_days
+from .silver import Run, Timetable
+
+app = FastAPI(title="Transit Intelligence API")
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+
+class TimetableInfo(BaseModel):
+    version: str
+    first_date: dt.date
+    last_date: dt.date
+
+
+class Side(BaseModel):
+    date: dt.date
+    timetable: str
+    trips: int
+
+
+class DaySummary(BaseModel):
+    trips: int
+    first_departure: int | None
+    last_departure: int | None
+    off_route: int
+
+
+class Line(BaseModel):
+    id: str
+    mode: str
+    line: str
+    operator: str | None
+    status: Status
+    old: DaySummary
+    new: DaySummary
+    runs_removed: int
+    runs_added: int
+    # All of these index into `Comparison.stations`.
+    stations_lost: list[int]
+    stations_gained: list[int]
+    segments_lost: list[tuple[int, int]]
+    segments_gained: list[tuple[int, int]]
+    segments_kept: list[tuple[int, int]]
+
+
+class Stop(BaseModel):
+    name: str
+    lon: float | None
+    lat: float | None
+
+
+class Comparison(BaseModel):
+    old: Side
+    new: Side
+    stations: list[Stop]
+    lines: list[Line]
+
+
+@app.get("/api/timetables")
+def list_timetables() -> list[TimetableInfo]:
+    """Published timetables that can be compared, newest first."""
+    return [
+        TimetableInfo(version=t.version, first_date=t.first_date, last_date=t.last_date)
+        for t in silver.timetables()
+    ]
+
+
+def _pick(available: list[Timetable], version: str | None, date: dt.date) -> Timetable:
+    """The named publication, or else the newest one that covers the date."""
+    if version is not None:
+        available = [t for t in available if t.version == version]
+        if not available:
+            raise HTTPException(404, f"No timetable called {version}")
+    for timetable in available:
+        if timetable.first_date <= date <= timetable.last_date:
+            return timetable
+    raise HTTPException(422, f"No timetable covers {date.isoformat()}")
+
+
+def _summary(runs: list[Run], off_route: int) -> DaySummary:
+    departures = [run.departures[0] for run in runs if run.departures and run.departures[0] >= 0]
+    return DaySummary(
+        trips=len(runs),
+        first_departure=min(departures, default=None),
+        last_departure=max(departures, default=None),
+        off_route=off_route,
+    )
+
+
+@app.get("/api/compare")
+def compare(
+    old: Annotated[dt.date, Query(description="The earlier service day")],
+    new: Annotated[dt.date, Query(description="The later service day")],
+    old_timetable: str | None = None,
+    new_timetable: str | None = None,
+) -> Comparison:
+    """Which lines differ between two service days."""
+    available = silver.timetables()
+    if not available:
+        raise HTTPException(503, "No Silver timetables found; run the transform first")
+    a = _pick(available, old_timetable, old)
+    b = _pick(available, new_timetable, new)
+    changes = compare_days(silver.day_runs(a, old), silver.day_runs(b, new))
+
+    # Sent once each and referred to by position, which keeps the answer small.
+    ids: set[str] = set()
+    for change in changes:
+        for run in (*change.old_runs, *change.new_runs):
+            ids.update(run.stations)
+    # The newer publication wins where both describe a station.
+    known = silver.stations(a, ids) | silver.stations(b, ids)
+    ordered = sorted(known)
+    index = {station: i for i, station in enumerate(ordered)}
+    operators = silver.operators(a) | silver.operators(b)
+
+    def stations(of: set[str]) -> list[int]:
+        return sorted(index[s] for s in of if s in index)
+
+    def segments(of: set[tuple[str, str]]) -> list[tuple[int, int]]:
+        return sorted((index[x], index[y]) for x, y in of if x in index and y in index)
+
+    def line(change: LineChange) -> Line:
+        operator = change.new_operator or change.old_operator or ""
+        return Line(
+            id=f"{change.mode}:{change.line}:{change.old_operator}:{change.new_operator}",
+            mode=change.mode,
+            line=change.line,
+            operator=operators.get(operator),
+            status=change.status,
+            old=_summary(change.old_runs, change.old_off_route),
+            new=_summary(change.new_runs, change.new_off_route),
+            runs_removed=change.runs_removed,
+            runs_added=change.runs_added,
+            stations_lost=stations(change.stations_lost),
+            stations_gained=stations(change.stations_gained),
+            segments_lost=segments(change.segments_lost),
+            segments_gained=segments(change.segments_gained),
+            segments_kept=segments(change.segments_kept),
+        )
+
+    lines = [line(change) for change in changes]
+    return Comparison(
+        old=Side(date=old, timetable=a.version, trips=sum(x.old.trips for x in lines)),
+        new=Side(date=new, timetable=b.version, trips=sum(x.new.trips for x in lines)),
+        stations=[Stop(name=known[s].name, lon=known[s].lon, lat=known[s].lat) for s in ordered],
+        lines=lines,
+    )

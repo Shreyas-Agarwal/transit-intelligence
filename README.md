@@ -118,10 +118,11 @@ Transit Intelligence is pre-1.0. The sections above describe the target architec
 | Static feed download | Working |
 | Silver transform and station network with edge geometry | Working |
 | Web map and home page | Working locally, not deployed |
+| Timetable comparer on the network page | Working locally, not deployed |
 | Scheduled-vehicle animation | Not started |
 | Real-time ingestion and join | Poller written, not verified |
 
-The order of work is in the [stage plan](docs/roadmap/checkpoint-and-stages-4-7.md).
+The animation and real-time work come next. `mise dev` starts the site and its API together.
 
 This repository is public to support discussion and review of the architecture rather than to invite local deployment at this stage. The `ingestion` service can be run and inspected independently.
 

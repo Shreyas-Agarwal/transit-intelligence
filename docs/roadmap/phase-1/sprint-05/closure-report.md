@@ -87,4 +87,4 @@ Open inside the ADR: the geographic boundary, edge geometry, and operator groupi
 
 Five of five objectives delivered; one ADR awaiting acceptance. The sprint ran two days, not seven, because the foundations it needed (Bronze/Silver ingestion, from Sprint 04's window) were already in place — the Sprint 04 retrospective's bet that Sprint 05 would be "on firmer ground" held.
 
-Carried forward: edge geometry, the map, the scheduled-vehicle animation and real-time ingestion — planned in `docs/roadmap/checkpoint-and-stages-4-7.md` and specified as Sprint 06.
+Carried forward: edge geometry, the map, the scheduled-vehicle animation and real-time ingestion — specified as Sprint 06.
