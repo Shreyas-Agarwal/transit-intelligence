@@ -34,166 +34,221 @@ The roadmap is intentionally layered.
 
 Each phase introduces one fundamentally new class of complexity while preserving stable architectural foundations established by earlier phases.
 
-The platform evolves in the following order:
+The order was rebaselined on 13/12/2026, when Phase 1 closed. The reasons and trade-offs are in the [December 2026 rebaseline](rebaseline-2026-12.md). The platform now evolves in this order:
 
-1. Operational observability
-2. Multimodal expansion
-3. Pressure dynamics
-4. External perturbation systems
-5. Cross-city validation
-6. Research and simulation
+1. A scheduled network model for one city
+2. National scale, with cities as views
+3. Portability across feeds and countries
+4. Change over time
+5. Different data-quality environments
+6. Non-GTFS sources and very large networks
 
-This sequencing is intentional and exists to prevent premature abstraction inflation.
+Real-time observability, passenger pressure, external perturbation and simulation stay on the roadmap but are not yet placed. Real time returns once the system is mature.
 
 ---
 
 ## Phase Overview
 
-| Phase     | Focus                                |
-| --------- | ------------------------------------ |
-| Phase 1   | Zürich Operational Observatory       |
-| Phase 1.5 | Zürich Canton Multimodal Expansion   |
-| Phase 2   | Switzerland Multimodal Observability |
-| Phase 2.5 | Passenger Pressure & Demand Dynamics |
-| Phase 3   | External Perturbation Systems        |
-| Phase 4   | Cross-City Validation                |
-| Phase 5   | Research & Simulation Layer          |
+| Phase      | Focus                                                   | Status                               |
+| ---------- | ------------------------------------------------------- | ------------------------------------ |
+| Phase 1    | Zürich Operational Observatory                          | Closed 13/12/2026, without real time |
+| Phase 2    | Switzerland: national network, cities as views          | Next                                 |
+| Phase 3    | European Foundation                                     | Planned                              |
+| Phase 4    | Historical Network Intelligence                         | Planned                              |
+| Phase 5    | Indian Expansion                                        | Planned                              |
+| Phase 6    | Global Stress Tests & Interoperability                  | Planned                              |
+| Not placed | Real time, passenger pressure, perturbation, simulation | Deferred                             |
+
+The former Phase 1.5 (Zürich canton and ferries) is absorbed into Phase 2, because the national feed includes both. The former Phase 4 (cross-city validation) is replaced by Phases 3 to 6.
 
 ---
 
 ## Phase 1 — Zürich Operational Observatory
 
-### Objective
+### Status
 
-Establish a replayable operational observability platform for Zürich Zone 110 using GTFS and GTFS-RT transit feeds.
+Closed on 13/12/2026 after six sprints ([Phase 1 sprints](phase-1/!README.md)).
 
-This phase forms the architectural foundation of the entire platform.
+### Delivered
 
-### Core Deliverables
+- GTFS static ingestion and a typed, tolerant Silver layer (ADRs 0014 to 0016)
+- A weighted station network with edge geometry (ADRs 0015, 0017)
+- A web map with a scheduled-vehicle animation (ADR 0018)
+- A timetable comparer between two snapshots (ADR 0019)
 
-- Temporal transit graph foundations
-- GTFS static ingestion
-- GTFS-RT snapshot ingestion
-- Snapshot-diff operational state derivation
-- Replayable historical reconstruction
-- Delay propagation modeling
-- Network stress visualization
-- Operational reliability metrics
-- Temporal routing foundations
-- Redpanda immutable snapshot ledger
-- DuckDB analytical processing
-- Spatial-temporal vehicle mapping
-- Operational replay interface
+### Not delivered, moved to Not Placed
 
-### Architectural Focus
-
-This phase focuses entirely on:
-
-- operational correctness
-- replayability
-- observability
-- temporal consistency
-- foundational graph semantics
-
-The platform remains vehicle-network-centric during this phase.
-
-### Explicit Non-Goals
-
-Phase 1 intentionally excludes:
-
-- passenger behavior simulation
-- predictive ML systems
-- forecasting engines
-- airport systems
-- weather integrations
-- cross-city support
-- optimization engines
-- agent-based simulation
-- microservice decomposition
-
-The purpose of Phase 1 is to establish a stable and operationally coherent observability foundation.
+- GTFS-RT snapshot ingestion and the Redpanda snapshot ledger
+- Snapshot-diff operational state and replay
+- Live delay propagation and operational reliability metrics
 
 ---
 
-## Phase 1.5 — Zürich Canton Multimodal Expansion
+## Phase 2 — Switzerland: National Network, Cities as Views
 
 ### Objective
 
-Expand the observability platform beyond Zürich Zone 110 into the broader Zürich canton transit ecosystem while introducing water-based transit systems into the temporal graph model.
-
-This phase acts as a controlled multimodal expansion layer before scaling to the entirety of Switzerland.
-
-### Why This Phase Exists
-
-Water-based transit systems introduce a fundamentally different class of operational behavior compared to dense urban land transit systems.
-
-Adding ferries and lake crossings introduces:
-
-- lower-frequency synchronization
-- stronger schedule sensitivity
-- asymmetric recovery dynamics
-- weather-sensitive operational instability
-- long-transfer amplification effects
-- multimodal synchronization pressure
-
-This creates new temporal graph semantics not present in purely tram/bus/rail systems.
-
-### Core Deliverables
-
-- Zürich canton transit expansion
-- Ferry and water-route integration
-- Multimodal transfer modeling
-- Water-route temporal edge semantics
-- Cross-mode synchronization analysis
-- Expanded propagation modeling
-- Regional observability scaling
-
-### Architectural Focus
-
-This phase validates:
-
-- multimodal graph abstraction quality
-- transfer coordination semantics
-- synchronization-sensitive propagation behavior
-- regional replay scalability
-
-The goal is to validate multimodal operational observability before national-scale expansion.
-
----
-
-## Phase 2 — Switzerland Multimodal Observability
-
-### Objective
-
-Expand the platform into a national-scale operational observability system covering the broader Swiss transit ecosystem.
+Run the whole Swiss network through the pipeline and let the user choose a city, derived on request from the national network rather than from a separate pipeline run.
 
 ### Core Expansion Areas
 
-- National rail
-- Regional rail
-- Buses
-- Trams
+- National and regional rail
+- Trams and buses
 - Ferries and boats
-- Mountain rail systems
-- Long-range multimodal transfers
+- Mountain railways and other specialised services
+- Multiple operators, and different service patterns and calendars
+
+### Core Deliverables
+
+- National, region-free Silver (contract version 4) within the 3 GB memory budget
+- Journey patterns as canonical Silver; `stop_times` stored partitioned by trip
+- A source namespace (`source_id`) in identity and storage paths
+- A national station graph and national network analytics
+- A version-controlled list of cities and a per-city view of the national network
+- A city selector in the web application
+- How Zurich connects to the rest of the national network
 
 ### Architectural Focus
 
 This phase validates:
 
-- abstraction scalability
-- multimodal temporal graph semantics
-- large-scale operational replay
-- long-range delay propagation
-- regional synchronization effects
+- whether the canonical model takes a national dataset
+- one network without duplicate stations or connections
+- consistent handling of every transport mode
+- operators, agencies and networks as separate concepts
+- a pipeline that handles the volume within a fixed memory budget
 
-The system remains primarily vehicle-network-centric during this phase.
+The detailed plan and exit criteria are in the [December 2026 rebaseline](rebaseline-2026-12.md#phase-2-switzerland).
 
 ---
 
-## Phase 2.5 — Passenger Pressure & Demand Dynamics
+## Phase 3 — European Foundation
 
 ### Objective
+
+Validate the canonical data model against different European GTFS ecosystems.
+
+| # | City / Network | Country | Primary purpose |
+| - | --- | --- | --- |
+| 1 | Zurich | Switzerland | Existing baseline; validate the current pipeline |
+| 2 | Stockholm | Sweden | National aggregation and regional feeds |
+| 3 | Amsterdam | Netherlands | Multimodal networks and multiple operators |
+| 4 | Brussels | Belgium | Multi-operator feed integration |
+| 5 | Oslo | Norway | National-scale datasets and GTFS/NeTEx differences |
+
+### Core Deliverables
+
+- Multi-city ingestion
+- Canonical network representation
+- Feed provenance and quality metadata
+- Consistent network construction
+- Cross-city network analytics
+- A city-level comparison dashboard
+
+### Exit Criterion
+
+The same transformation and analytical pipeline processes all five networks without city-specific architectural forks.
+
+---
+
+## Phase 4 — Historical Network Intelligence
+
+### Objective
+
+Move from analysing individual network snapshots to understanding how networks evolve.
+
+| # | City / Network | Country | Primary purpose |
+| - | --- | --- | --- |
+| 6 | Copenhagen | Denmark | Historical schedule and network comparisons |
+| 7 | Paris / Île-de-France | France | Large-scale regional network and historical changes |
+| 8 | New York | USA | Large metropolitan network, multiple feeds and historical versions |
+
+### Core Deliverables
+
+- Versioned GTFS snapshots
+- A feed-to-feed comparison engine, starting from the timetable comparer (ADR 0019)
+- Stop and route change detection
+- Service frequency changes
+- Network topology changes
+- Historical network analytics
+- Structural evolution and network resilience research
+
+### Exit Criterion
+
+Given two versions of a city's GTFS feed, the platform explains how the network and its scheduled services changed. It separates genuine operational changes from corrections, identifier changes and changes in feed coverage.
+
+---
+
+## Phase 5 — Indian Expansion
+
+### Objective
+
+Validate the platform against a different public-transport ecosystem and data-quality environment.
+
+| # | City / Network | Primary purpose |
+| - | --- | --- |
+| 9 | Delhi NCR | Bus and metro integration |
+| 10 | Chennai | Bus, metro and suburban railway |
+| 11 | Bengaluru | Bus-heavy network and metro integration |
+| 12 | Mumbai | Multiple operators and complex multimodal integration |
+| 13 | Kolkata | Metro and suburban railway; local data-quality challenges |
+
+These are candidate networks, not five confirmed official GTFS feeds of equal quality. Availability, licensing, coverage and provenance are verified before each one is onboarded.
+
+### Core Deliverables
+
+- Indian GTFS ingestion
+- Multi-operator integration
+- Data-quality classification
+- Source provenance and licensing
+- Handling of incomplete or indicative timetable information
+- Cross-country analytical comparisons
+
+### Exit Criterion
+
+The canonical model takes Indian transport networks without assuming European conventions or silently accepting lower-quality data.
+
+---
+
+## Phase 6 — Global Stress Tests & Interoperability
+
+### Objective
+
+Show that the platform handles some of the world's most complex public-transport ecosystems.
+
+| # | City / Network | Country | Primary purpose |
+| - | --- | --- | --- |
+| 14 | London | UK | Complex multimodal network and converted feed provenance |
+| 15 | Tokyo | Japan | Multi-operator integration and non-GTFS interoperability |
+
+New York and Paris are in Phase 4, which also tests them at scale. Tokyo's ecosystem spans GTFS, GTFS-JP and operator-specific APIs; the whole railway network is not assumed to be available as one GTFS feed.
+
+### Core Deliverables
+
+- Large-scale network processing
+- Multiple feed integration
+- Alternative ingestion adapters
+- A GTFS-JP compatibility investigation
+- Non-GTFS source integration
+- Cross-city and cross-country network intelligence
+
+### Exit Criterion
+
+The platform ingests different transport data representations and maps them into one consistent analytical model.
+
+---
+
+## Not Placed
+
+These remain part of the platform's direction but have no phase yet. They are placed once Phase 2 is done.
+
+### Real-Time Observability
+
+GTFS-RT snapshot ingestion, the Redpanda immutable snapshot ledger, snapshot-diff operational state, replay, live delay propagation and operational reliability metrics, carried from Phase 1. It returns once the system is mature, because it adds standing infrastructure that makes deployment harder.
+
+### Passenger Pressure & Demand Dynamics
+
+#### Objective
 
 Introduce inferred passenger-generated pressure dynamics into the operational transit network.
 
@@ -206,7 +261,7 @@ Rather than simulating individual humans directly, this phase models:
 - recovery elasticity
 - probabilistic passenger flow fields
 
-### Architectural Significance
+#### Architectural Significance
 
 This phase transitions the platform from:
 
@@ -216,7 +271,7 @@ This phase transitions the platform from:
 
 This is expected to be one of the most conceptually challenging phases of the platform.
 
-### Core Focus Areas
+#### Core Focus Areas
 
 - Congestion field estimation
 - Transfer overload dynamics
@@ -225,11 +280,9 @@ This is expected to be one of the most conceptually challenging phases of the pl
 - Recovery degradation metrics
 - Station fragility scoring
 
----
+### External Perturbation Systems
 
-## Phase 3 — External Perturbation Systems
-
-### Objective
+#### Objective
 
 Integrate external mobility and disruption systems capable of injecting pressure into the transit network.
 
@@ -241,7 +294,7 @@ Potential Systems
 - Public event surges
 - Regional mobility shocks
 
-### Architectural Focus
+#### Architectural Focus
 
 External systems are treated as:
 
@@ -253,40 +306,15 @@ Airports become especially important once passenger pressure modeling exists bec
 
 This phase expands the observatory into a broader multimodal mobility intelligence platform.
 
----
+### Research & Simulation Layer
 
-## Phase 4 — Cross-City Validation
+Delay cascades on the scheduled timetable, at platform level, are the first step towards this layer and need only the national network.
 
-### Objective
-
-Validate the platform’s architectural portability across different global transit ecosystems.
-
-Candidate Validation Environments
-
-- New York City
-- London
-- Tokyo
-- Other dense multimodal cities
-
-### Validation Goals
-
-- topology independence
-- operational semantic flexibility
-- resilience metric robustness
-- propagation model generalization
-- abstraction portability
-
-The purpose of this phase is not geographic expansion alone, but comparative systems validation.
-
----
-
-## Phase 5 — Research & Simulation Layer
-
-### Objective
+#### Objective
 
 Leverage the operational observability platform to investigate broader systems research questions and emergent transit network behavior.
 
-### Potential Research Areas
+#### Potential Research Areas
 
 - Cascading failure analysis
 - Network fragility scoring
@@ -340,18 +368,18 @@ The purpose is preserving architectural continuity and reducing conceptual drift
 
 ## Documentation Structure
 
-'''text
+```text
 docs/
 └── roadmap/
-├── README.md
-├── phase-1/
-├── phase-1.5/
-├── phase-2/
-├── phase-2.5/
-├── phase-3/
-├── phase-4/
-└── phase-5/
-'''
+    ├── !readme.md
+    ├── rebaseline-2026-12.md
+    ├── phase-1/
+    ├── phase-2/
+    ├── phase-3/
+    ├── phase-4/
+    ├── phase-5/
+    └── phase-6/
+```
 
 Each phase folder contains:
 
@@ -361,21 +389,18 @@ Each phase folder contains:
 - milestone specs
 - supporting planning artifacts
 
+A phase folder is created when its first sprint is planned.
+
 ---
 
 ## Current Active Development Focus
 
-Current active development is focused exclusively on:
+Phase 1 is closed and Phase 2 is being planned. Current work is focused on:
 
-- Phase 1 infrastructure
-- temporal graph modeling
-- GTFS/GTFS-RT ingestion
-- snapshot-diff state derivation
-- replayability
-- operational observability
-- delay propagation modeling
-- Redpanda temporal snapshot architecture
-- DuckDB analytical pipelines
-- spatial-temporal edge inference
+- rebaselining the plan and the system for national scale ([December 2026 rebaseline](rebaseline-2026-12.md))
+- national, region-free Silver within the 3 GB memory budget
+- journey patterns as the canonical scheduled-service model
+- cities as views of the national network
+- source namespacing ahead of multi-feed ingestion
 
-Future phases remain intentionally decoupled until the operational observability layer is stable, replayable, and operationally validated.
+Real-time ingestion is deferred until the system is mature.
