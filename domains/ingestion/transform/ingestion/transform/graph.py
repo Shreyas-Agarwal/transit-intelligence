@@ -13,7 +13,9 @@ The model, at **station** grain (platforms rolled up via `stations.py`):
   `stop_times`.
 * **Edge weights** — `edge_weights`: average trips per day for each
   `(edge, weekday, time band)` over the feed's service calendar
-  (`service_calendar.py`), plus the implied headway. Edges themselves carry
+  (`service_calendar.py`), plus `implied_average_headway_min`
+  (band length over trips per day: service intensity, not departure intervals).
+  Edges themselves carry
   feed-wide counts, mean scheduled runtime and great-circle distance.
 * **Transfers** — `transfer_edges`: walking links between *different* stations
   from the feed's `transfers` table, with their minimum transfer time.
@@ -149,7 +151,7 @@ def _empty_weights() -> pl.DataFrame:
             "dow": pl.Int8,
             "band": pl.String,
             "trips_per_day": pl.Float64,
-            "headway_min": pl.Float64,
+            "implied_average_headway_min": pl.Float64,
         }
     )
 
@@ -316,9 +318,9 @@ def _edge_weights(trip_weights: pl.DataFrame, service_days: pl.DataFrame | None)
             (
                 pl.col("band").replace_strict(BAND_MINUTES, return_dtype=pl.Int32)
                 / pl.col("trips_per_day")
-            ).alias("headway_min")
+            ).alias("implied_average_headway_min")
         )
-        .select("edge_key", "dow", "band", "trips_per_day", "headway_min")
+        .select("edge_key", "dow", "band", "trips_per_day", "implied_average_headway_min")
         .sort("edge_key", "dow", "band")
         .collect(engine="streaming")
     )

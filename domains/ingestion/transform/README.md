@@ -87,7 +87,7 @@ from the version being processed). The canonical model is the **station graph**:
 nodes.parquet               one row per non-external station (id, key, name, lat/lon, type, n_stops)
 edges.parquet               directed (source_station, target_station, mode): trip/route/line counts,
                             avg_daily_trips, mean_runtime_s, distance_m, edge_key
-edge_weights.parquet        (edge_key, dow 1-7, band, trips_per_day, headway_min)
+edge_weights.parquet        (edge_key, dow 1-7, band, trips_per_day, implied_average_headway_min)
 transfer_edges.parquet      walking links between different stations (min_transfer_time_s)
 node_metrics.parquet        degree, strength, PageRank, betweenness, connected components
 busiest_corridors.parquet   top 200 station pairs by average daily trips
@@ -105,7 +105,7 @@ contract.json               contract version, boundary, row counts, diagnostics,
   per day over the service calendar — Σ over services of trips × the dates that service runs
   that weekday ÷ the dates of that weekday with any service. Bands by source departure hour:
   `night` 0–6, `am_peak` 6–9, `midday` 9–16, `pm_peak` 16–19, `evening` 19–24; headway is
-  band minutes ÷ trips per day.
+  band minutes ÷ trips per day: a service intensity, not the interval between departures.
 * **Analytics** (`analytics.py`): degrees, PageRank, weak/strong components, shortest-path
   validation on deterministic samples (edges are one hop; triangle inequality), and betweenness
   (exact up to 2,000 stations, a deterministic pivot sample above — recorded in `diagnostics`).

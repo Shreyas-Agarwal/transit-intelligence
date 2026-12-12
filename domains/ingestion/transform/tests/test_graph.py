@@ -268,7 +268,7 @@ def test_weights_are_average_trips_per_weekday_and_time_band():
     w = graph.edge_weights
     monday_peak = w.filter((pl.col("dow") == 1) & (pl.col("band") == "am_peak")).row(0, named=True)
     assert monday_peak["trips_per_day"] == 2.0
-    assert monday_peak["headway_min"] == 90.0  # 180-minute band / 2 trips
+    assert monday_peak["implied_average_headway_min"] == 90.0  # 180-minute band / 2 trips
     monday_evening = w.filter((pl.col("dow") == 1) & (pl.col("band") == "evening")).row(
         0, named=True
     )

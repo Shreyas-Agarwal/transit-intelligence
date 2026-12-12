@@ -78,7 +78,7 @@ inside a **3 GB** budget (verify under a hard cap, see §5).
 * `service_days (service_id, date)` says which trips run on a date.
 * Every output carries `contract.json` (version, boundary, row counts, diagnostics, warnings).
   Consumers must check `contract_version`.
-* `edge_weights` is `(edge_key, ISO weekday, time band, trips_per_day, headway_min)`; bands:
+* `edge_weights` is `(edge_key, ISO weekday, time band, trips_per_day, implied_average_headway_min)`; bands:
   `night` 0–6, `am_peak` 6–9, `midday` 9–16, `pm_peak` 16–19, `evening` 19–24 (source departure hour).
 
 ---
