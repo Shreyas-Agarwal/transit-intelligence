@@ -415,7 +415,9 @@ def _resolve(version: str) -> str:
         return version
     layout = SilverLayout()
     versions = sorted(
-        p.name for p in layout.root.iterdir() if p.is_dir() and not p.name.startswith(".")
+        p.name
+        for p in layout.root.iterdir()
+        if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")
     )
     if not versions:
         raise FileNotFoundError(f"no transformed snapshots under {layout.root}")

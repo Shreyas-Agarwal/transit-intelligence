@@ -13,7 +13,7 @@ import polars as pl
 import pytest
 
 from ingestion.transform import validate as validate_module
-from ingestion.transform.compare import compare_snapshots
+from ingestion.transform.compare import _resolve, compare_snapshots
 from ingestion.transform.contract import apply_contract
 from ingestion.transform.pipeline import transform_snapshot
 from ingestion.transform.snapshots import Snapshot
@@ -121,3 +121,8 @@ def test_comparing_a_snapshot_with_itself_changes_nothing(silver_env):
     c = compare_snapshots(snap.version, snap.version)
     assert set(c.summary["trips"]) == {"unchanged"}  # pyright: ignore[reportArgumentType]
     assert c.tables["edge_changes"].is_empty() and c.tables["station_changes"].is_empty()
+
+
+def test_first_and_last_name_versions_not_the_latest_link(silver_env):
+    transform_snapshot(_snapshot(silver_env, "gtfs_fp2026_20261210"))
+    assert _resolve("last") == _resolve("first") == "gtfs_fp2026_20261210"
