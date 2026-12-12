@@ -89,7 +89,10 @@ def test_valid_snapshot_writes_graph_artifacts_for_the_same_version(
     assert (graph_root / "latest").resolve() == graph_root / "gtfs_fp2026_20260805"
 
     nodes = pl.read_parquet(graph_path / "nodes.parquet")
-    assert "external" not in nodes["station_type"].to_list()
+    isolated_outsiders = nodes.filter(
+        (pl.col("geographic_scope") != "inside") & (pl.col("network_relation") == "external")
+    )
+    assert isolated_outsiders.is_empty()
     for artifact in ("edge_weights", "transfer_edges", "node_metrics", "busiest_corridors"):
         assert (graph_path / f"{artifact}.parquet").exists()
     assert (graph_path / "contract.json").exists()

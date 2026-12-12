@@ -43,24 +43,55 @@ def _tables(**extra: pl.DataFrame) -> dict[str, pl.DataFrame]:
     }
 
 
-def test_stops_keeps_every_row_and_classifies_stop_type():
-    subset = build_zurich_subset(_tables())
-    assert sorted(subset.stops["stop_id"]) == ["X1", "X2", "Z1", "Z2"]
-    stop_types = dict(zip(subset.stops["stop_id"], subset.stops["stop_type"], strict=True))
-    assert stop_types == {
-        "Z1": "internal",
-        "Z2": "internal",
-        # X1 is visited by T_CROSSING, which also visits an internal stop.
-        "X1": "boundary",
-        # X2 is only ever visited by T_IGNORED, which touches no internal stop.
-        "X2": "external",
+def _dimensions(stops: pl.DataFrame) -> dict[str, tuple[str, str]]:
+    return {
+        r["stop_id"]: (r["geographic_scope"], r["network_relation"])
+        for r in stops.iter_rows(named=True)
     }
+
+
+def test_stops_keeps_every_row_and_classifies_both_dimensions():
+    subset = build_zurich_subset(_tables())
+    assert _dimensions(subset.stops) == {
+        "Z1": ("inside", "internal"),
+        "Z2": ("inside", "internal"),
+        # X1 is visited by T_CROSSING, which also visits an inside stop.
+        "X1": ("outside", "boundary"),
+        # X2 is only ever visited by T_IGNORED, which touches no inside stop.
+        "X2": ("outside", "external"),
+    }
+
+
+def test_geography_and_network_are_independent():
+    stops = pl.concat(
+        [
+            STOPS,
+            # Inside the box but nothing calls there; on a regional trip but unlocated.
+            pl.DataFrame(
+                {
+                    "stop_id": ["UNSERVED", "NOWHERE"],
+                    "stop_name": ["u", "n"],
+                    "stop_lat": [47.38, None],
+                    "stop_lon": [8.54, None],
+                }
+            ),
+        ]
+    )
+    st = pl.concat(
+        [
+            STOP_TIMES,
+            pl.DataFrame({"trip_id": ["T_CROSSING"], "stop_id": ["NOWHERE"], "stop_sequence": [3]}),
+        ]
+    )
+    out = _dimensions(build_zurich_subset({**_tables(), "stops": stops, "stop_times": st}).stops)
+    assert out["UNSERVED"] == ("inside", "external")
+    assert out["NOWHERE"] == ("unknown", "boundary")
 
 
 def test_internal_stops_are_those_inside_the_boundary():
     subset = build_zurich_subset(_tables())
     assert sorted(subset.internal_stops["stop_id"]) == ["Z1", "Z2"]
-    assert "stop_type" not in subset.internal_stops.columns
+    assert "geographic_scope" not in subset.internal_stops.columns
 
 
 def test_trip_universe_excludes_trips_with_no_zurich_stop():

@@ -129,7 +129,7 @@ KNOWN_COLUMNS: dict[str, frozenset[str]] = {
 # Names the pipeline writes. A source column with one of these names is kept as
 # `src_<name>`, so it can never be mistaken for a derived value.
 RESERVED_COLUMNS = frozenset(
-    "station_id station_key stop_key station_id_basis stop_type geographic_scope "
+    "station_id station_key stop_key station_id_basis source_station_id geographic_scope "
     "network_relation location_state mode line_key edge_key arrival_secs departure_secs "
     "start_secs end_secs trip_id_state stop_id_state route_id_state service_id_state "
     "agency_id_state parent_station_state sequence_state calendar_state".split()

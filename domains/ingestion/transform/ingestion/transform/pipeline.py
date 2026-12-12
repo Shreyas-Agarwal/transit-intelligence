@@ -33,6 +33,7 @@ import polars as pl
 
 from .diagnostics import build_manifest, write_diagnostics
 from .graph import TransitGraph, build_transit_graph
+from .identity import StationAliases, build_identity_map, load_station_aliases
 from .ids import KeyCollisionError
 from .reliability import REJECT_LIMITS, Check, Severity, mark_relationships
 from .silver_paths import SilverLayout, graph_root
@@ -145,24 +146,26 @@ def _write_graph_snapshot(
     return final_dir
 
 
-def _config() -> dict[str, object]:
+def _config(aliases: StationAliases) -> dict[str, object]:
     """Everything besides the input and the code that can change the output."""
     return {
         "boundary": asdict(ZurichConfig()),
         "reject_limits": {f"{t}.{f}": limit for (t, f), limit in REJECT_LIMITS.items()},
         "row_count_range": ROW_COUNT_RANGE,
+        "station_aliases": sorted([*key, canonical] for key, canonical in aliases.items()),
     }
 
 
 def transform_snapshot(snapshot: Snapshot) -> TransformResult:
     """Transforms one Bronze snapshot into one transformed snapshot."""
     report = validate_snapshot(snapshot.version, _load_tables(snapshot))
-    manifest = build_manifest(snapshot, report, _config())
+    aliases = load_station_aliases(snapshot.version)
+    manifest = build_manifest(snapshot, report, _config(aliases))
 
     subset = None
     if report.passed and report.conformed is not None:
         try:
-            subset = build_zurich_subset(report.conformed.tables)
+            subset = build_zurich_subset(report.conformed.tables, aliases=aliases)
         except KeyCollisionError as error:
             report.checks.append(
                 Check(
@@ -192,6 +195,9 @@ def transform_snapshot(snapshot: Snapshot) -> TransformResult:
     # type what they need after filtering (see `subset.py`, `graph.py`).
     tables = report.conformed.tables
     artifacts = mark_relationships(subset.artifacts(), report.conformed)
+    artifacts["identity_map"] = build_identity_map(subset.stops, subset.routes).with_columns(
+        pl.lit(snapshot.version).alias("snapshot_id")
+    )
     silver_path = _write_silver_snapshot(
         snapshot, artifacts, report, manifest, report.conformed.quarantine
     )

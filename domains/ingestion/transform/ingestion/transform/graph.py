@@ -2,8 +2,8 @@
 
 The model, at **station** grain (platforms rolled up via `stations.py`):
 
-* **Nodes** — one per non-`external` station (`internal` = inside the region
-  boundary, `boundary` = touched by a trip that also touches the region).
+* **Nodes** — one per station that is inside the region (`geographic_scope`) or
+  that a regional trip calls at (`network_relation` other than `external`).
 * **Edges** — one directed edge per `(source_station, target_station, mode)`,
   derived from consecutive `stop_sequence` pairs of every trip in the feed.
   Trip order is authoritative; nothing is inferred from geometry. A hop whose
@@ -68,7 +68,9 @@ NODE_COLUMNS = (
     "station_name",
     "station_lat",
     "station_lon",
-    "station_type",
+    "geographic_scope",
+    "network_relation",
+    "station_id_basis",
     "n_stops",
 )
 _EARTH_RADIUS_M = 6_371_008.8
@@ -414,14 +416,16 @@ def build_transit_graph(
 ) -> TransitGraph:
     """`tables` is the full Bronze snapshot (lazy, as loaded by
     `pipeline._load_tables`, or eager frames in tests); `stops` is the
-    snapshot's `stop_type`-classified Silver `stops`; `service_days` is the
+    snapshot's classified Silver `stops`; `service_days` is the
     expanded service calendar (`service_calendar.py`), or `None` if the feed has
     no calendar — edges are still built, just without per-day weights."""
     lazy = {name: t.lazy() for name, t in tables.items()}
     stops = assign_stations(stops)
     stations = build_stations(stops)
 
-    nodes = stations.filter(pl.col("station_type") != "external").select(list(NODE_COLUMNS))
+    nodes = stations.filter(
+        (pl.col("geographic_scope") == "inside") | (pl.col("network_relation") != "external")
+    ).select(list(NODE_COLUMNS))
     stop_station = stops.select("stop_id", "station_id").join(
         nodes.select("station_id"), on="station_id", how="semi"
     )
