@@ -13,10 +13,13 @@ graph LR
     TF --> Silver[(Silver<br/>typed tables, station graph,<br/>edge geometry, diagnostics)]
     Silver --> Export[web export<br/>Parquet]
     Export --> Web[SvelteKit static site<br/>MapLibre, DuckDB WASM]
+    Silver --> API[comparison API<br/>FastAPI, Polars]
+    API -->|/api| Web
 ```
 
-The pipeline runs locally as batch processes over files, and the site reads exported files in the
-browser. There is no database server and no backend
+The pipeline runs locally as batch processes over files. The network view reads exported files in
+the browser; comparing two days asks a read-only API
+([ADR 0019](architecture/adr/0019-comparison-api.md)). There is no database server
 ([ADR 0014](architecture/adr/0014-local-first-durable-state-gtfs-static-downloader.md)).
 
 | Part | Where | Reference |
@@ -24,6 +27,7 @@ browser. There is no database server and no backend
 | Static downloader | `domains/ingestion/extract/ckan` | [DD-001](design/DD-001-gtfs-static-downloader.md) |
 | Silver transform and network model | `domains/ingestion/transform` | [README](../domains/ingestion/transform/README.md), ADRs 0015–0017 |
 | Web app | `domains/web` | [README](../domains/web/README.md) |
+| Comparison API | `domains/api` | [README](../domains/api/README.md), ADR 0019 |
 | Real-time poller (not yet verified, no tests) | `domains/ingestion/extract/realtime` | [ADR 0007](architecture/adr/0007-ingest-swiss-gtfs-rt-datasets-via-30s-polling.md), [ADR 0008](architecture/adr/0008-redpanda-as-immutable-snapshot-ledger.md) |
 | Service alerts (stub) | `domains/ingestion/extract/service-alerts` | none |
 
@@ -37,8 +41,6 @@ graph LR
     Silver --> Join
     Join -->|live updates| Web
 ```
-
-A timetable comparer on the network page comes before this real-time path.
 
 ## Component diagrams
 
