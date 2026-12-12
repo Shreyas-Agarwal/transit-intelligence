@@ -323,21 +323,27 @@
 	.chip[aria-pressed='false'] {
 		opacity: 0.55;
 	}
+	/* Filled badges: a yellow glyph on a pale ground would be hard to read. */
 	.mark {
 		display: inline-block;
-		min-width: 14px;
+		width: 16px;
+		height: 16px;
+		line-height: 16px;
 		text-align: center;
 		font-weight: 700;
 	}
 	.added {
-		color: var(--diff-added);
+		background: var(--diff-added);
+		color: #0a0a0a;
 	}
 	.removed {
-		color: var(--diff-removed);
+		background: var(--diff-removed);
+		color: #fff;
 	}
 	.route_changed,
 	.schedule_changed {
-		color: var(--diff-changed);
+		background: var(--diff-changed);
+		color: #0a0a0a;
 	}
 	.unchanged {
 		color: var(--ink3);
