@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Date
 
@@ -73,10 +73,13 @@ Byte-identical duplicate rows are not ambiguous. They are de-duplicated and coun
 | **Unresolved relationship** | `trips.route_id` matches no route | Keep the row, set a state |
 | **Broken sequence or set**: a missing member changes the meaning | bad `stop_sequence` | Isolate the whole unit |
 
-* Reference columns get a companion `<column>_state`: `resolved`, `missing` (blank), `unresolved`
-  (no such parent) or `quarantined` (the parent was quarantined).
-* Stops get `location_state` (`ok`, `missing`, `invalid`). A stop without a location cannot be
-  placed inside or outside the region, so its `stop_type` is `unlocated`.
+* Reference columns get a companion `<column>_state`: `resolved`, `missing` (blank) or
+  `unresolved` (no such parent). An entity is only quarantined when it has no identifier, so a
+  reference can never point at a quarantined one by name.
+* Stops get `location_state` (`ok`, `missing`, `invalid`). Coordinates outside the WGS84 range are
+  `invalid`.
+* For a required value, blank and unparseable have the same disposition. Diagnostics tell them
+  apart (`missing`, `invalid`).
 * The unit of isolation is the thing whose meaning the defect corrupts. A trip with an unusable or
   conflicting `stop_sequence` keeps its rows, is marked `sequence_state = broken` and contributes
   no edges. A service with an unusable `calendar_dates` row is marked `calendar_state =
@@ -101,6 +104,15 @@ rejected and `latest` stays where it was. Ratios are over the rows of the table,
 | `calendar`, `calendar_dates` | unusable row | 0.1% **of services** |
 | `transfers`, `frequencies` references | unresolved | no limit; marked and reported |
 
+A feed with neither `calendar` nor `calendar_dates` is reported as an error and makes journey
+planning `unsuitable`; the limit on `trips.service_id` applies when a calendar table exists.
+
+**One set of predicates.** The step that counts a defect is the step that acts on it, so validation
+and transformation cannot disagree. Every row-preserving table satisfies
+`rows_bronze = rows_conformed + rows_quarantined + rows_deduplicated`, checked on each run and
+recorded in the manifest. Counts cover every affected row, never only the sampled ones. Regional
+tables, stations, edges and weights are derivations and carry no such rule.
+
 Nationwide ratios decide rejection only. Whether the region's data is usable is decided by section
 7, which looks at what the defects touch rather than how many there are.
 
@@ -111,7 +123,7 @@ Canonical stages select contract columns by name and ignore the rest. A source c
 the pipeline reserves (`station_id`, `stop_key`, `mode`, `arrival_secs`, `*_state`, and so on) is
 preserved as `src_<name>`.
 
-### 5. Three identities
+### 5. Identity
 
 | Identity | What it is | Stable across snapshots |
 | --- | --- | --- |
@@ -124,6 +136,48 @@ preserved as `src_<name>`.
   have no domain identity yet.
 * Stations record `station_id_basis` (`didok`, `parent_station`, `stop_id`), so a consumer can tell
   a stable identity from a fallback.
+
+**Key encoding.** A derived key hashes its kind and each part as a null marker, or a presence
+marker, a byte length and the bytes. No two different part lists encode alike.
+
+**A deterministic hash is not a durable identity.** It follows the natural key, so a corrected
+DIDOK number or two merged stations would silently change `station_key`. Policy:
+
+* A station's domain id is the natural key under which we first knew it.
+* A later renumbering or merge is recorded as an alias, `external id -> canonical id`, with a
+  reason and the first snapshot it applies to, in `identity_aliases.csv` under version control.
+  Aliases are applied before keys are derived and are part of the configuration hash.
+* Aliases are added by a person. The pipeline does not guess that two stations are the same.
+* Each snapshot writes `identity_map.parquet` (`snapshot_id`, `entity_type`, `external_scheme`,
+  `external_id`, `canonical_id`, `internal_key`), so identity history is queryable.
+
+A split of one station into two has no alias form and needs a new decision when it first happens.
+
+**Domain vocabulary.** GTFS is an input format, not our permanent language. These stay separate
+concepts, even while Silver columns still use GTFS names:
+
+| GTFS-shaped today | Domain concept |
+| --- | --- |
+| `stop_id` | Source stop identity |
+| `station_id`, `station_key` | Canonical station identity |
+| `trip_id` | Scheduled service journey identity |
+| `route_id` | Source route identity |
+| `line_key` | Line identity |
+| `service_days` | Service availability |
+| `stop_times` | Scheduled stop event |
+| `edges` | Scheduled network connectivity |
+
+Contract 3 does not rename tables. Adding a non-GTFS source is the point at which to do it, in its
+own ADR.
+
+**Geography and network are different dimensions.** `stop_type` is replaced by two columns:
+
+* `geographic_scope`: `inside`, `outside` or `unknown` (no usable location), from coordinates only.
+* `network_relation`, from trips only. A *regional trip* calls at an inside stop. `internal` is an
+  inside stop such a trip calls at, `boundary` any other stop it calls at, `external` a stop no
+  regional trip calls at.
+
+A station is a network node when it is inside the region or a regional trip calls at it.
 
 ### 6. Diagnostics and reproducibility
 
@@ -156,7 +210,8 @@ Accepting a snapshot does not say it fits every purpose. `suitability.json` give
 
 `degraded` means a relevant defect exists below those limits. A **hub** is one of the 50 busiest
 stations in the region by daily trips. A **bridge** station is one whose removal disconnects the
-network.
+network. A hub or bridge is **affected** when its location is unusable, or more than 0.1% of its
+stop events belong to a broken trip or lack a time.
 
 The last three uses have no consumer yet, so their rules are provisional. Suitability covers
 defects the pipeline can detect. It cannot tell that the publisher left out a trip.
@@ -173,6 +228,13 @@ construction is `unsuitable`.
 * Broken-sequence and reference checks add passes over `stop_times`. The 3 GB memory budget has to
   be re-verified.
 * Suitability rules need tests with defects injected into hub and non-hub stations.
+* The headway column is renamed `implied_average_headway_min`. It is band length over trips per
+  day, not the interval between departures: thirty trips in the first hour of a three-hour band
+  read the same as thirty spread evenly. Routing needs departure intervals computed from
+  `stop_times`.
+* Known limitation: a `stop_times` row with a blank `trip_id` cannot be attributed to a trip, so
+  its trip cannot be marked broken and may join the neighbouring stops. Only the 0.01% reject limit
+  bounds this.
 * Known limitation, unchanged by this ADR: `edge_weights` groups by the **service day's** weekday
   and wraps times past 24:00 into `night`. "Friday night" therefore mixes early Friday with the
   hours after Friday midnight, which fall on Saturday's clock.
