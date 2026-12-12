@@ -25,7 +25,7 @@ Establish a modern, low-overhead backend runtime foundation and sync the project
   - `README.md`
   - `ARCHITECTURE.md`
   - `docs/design/system-context.md`
-  - `docs/adr/0003-event-driven-architecture-and-phase2-transition.md`
+  - `docs/architecture/adr/0003-event-driven-architecture-and-phase2-transition.md`
 
 ### 3. Roadmap & Sprint Tracking Restructuring
 

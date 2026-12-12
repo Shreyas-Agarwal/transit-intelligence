@@ -33,16 +33,17 @@ The human operator evaluates all AI pull requests against the following criteria
 
 An implementation is considered complete if and only if:
 
-1. **Types Compile:** `pnpm run build` runs with zero TypeScript compile errors.
-2. **Lint and Format Pass:** `pnpm run lint` and `pnpm run format:check` execute with zero issues.
-3. **Tests Succeed:** All unit, integration, and validation tests pass successfully.
-4. **Docs Updated:** Architecture overlays, API references, or ADR logs are updated to match the changes.
+1. **Types Compile:** `make -C domains/ingestion ci` passes the type gates: `cargo clippy` (Rust) and `pyright` (Python, blocking) report zero errors.
+2. **Lint and Format Pass:** the same `make ci` runs `cargo fmt --check`, `cargo clippy`, and `ruff check` with zero issues.
+3. **Tests Succeed:** `cargo test` and `pytest` pass. `make ci` is the single entry point CI uses per domain; run it from `domains/ingestion/`.
+4. **Node packages:** if a Node/TypeScript package is added to a domain, its build, lint, format and test gates must be wired into that domain's `make ci` in the same PR.
+5. **Docs Updated:** Architecture overlays, API references, or ADR logs are updated to match the changes.
 
 ## 5. Knowledge Sources
 
 AI agents must consult the following documents before implementing significant changes:
 
-- docs/adr/\*
+- docs/architecture/adr/\*
 - docs/design/\*
 - docs/ai/skills/\*
 - docs/ai/harnesses/\*

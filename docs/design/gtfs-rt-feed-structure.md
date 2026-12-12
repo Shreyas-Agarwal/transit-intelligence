@@ -142,4 +142,4 @@ A GTFS-RT `FeedMessage` contains a repeated list of `FeedEntity` records. Each e
 - [GTFS-RT Reference](https://developers.google.com/transit/gtfs-realtime/reference)
 - [Open Data Swiss API Portal](https://opentransportdata.swiss/en/dev-api/)
 - [ADR 0007 — GTFS-RT Ingestion via 30s Polling](../adr/0007-ingest-swiss-gtfs-rt-datasets-via-30s-polling.md)
-- [ADR 0008 — Redpanda as Immutable Temporal Snapshot Ledger](../adr/008-redpanda-as-immutable-snapshot-ledger.md)
+- [ADR 0008 — Redpanda as Immutable Temporal Snapshot Ledger](../adr/0008-redpanda-as-immutable-snapshot-ledger.md)

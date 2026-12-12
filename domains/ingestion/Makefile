@@ -25,11 +25,8 @@ transform-sync:
 transform-lint: transform-sync
 	cd transform && uv run ruff check .
 
-# Non-blocking: 2 pre-existing findings in transform/tests/ predate this
-# target being wired into CI and aren't fixed here. New findings are still
-# visible in the job output; they just don't fail it.
 transform-typecheck: transform-sync
-	-cd transform && uv run pyright
+	cd transform && uv run pyright
 
 transform-test: transform-sync
 	cd transform && uv run pytest

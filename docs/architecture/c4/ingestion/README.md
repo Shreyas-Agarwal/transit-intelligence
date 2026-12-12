@@ -7,7 +7,7 @@ own full C4 stack rather than one merged diagram set.
 | Crate | Design doc | Scope |
 | --- | --- | --- |
 | `ckan` (static) | [`docs/design/gtfs-static-auto-downloader.md`](../../../design/gtfs-static-auto-downloader.md) | Nationwide GTFS-S "Fahrplan" snapshots via the CKAN catalog — one-shot, externally scheduled. |
-| `realtime` | ADR [0007](../../adr/0007-ingest-swiss-gtfs-rt-datasets-via-30s-polling.md) / [0008](../../adr/008-redpanda-as-immutable-snapshot-ledger.md) | Combined GTFS-RT (VehiclePosition/TripUpdate/Alert) feed — long-lived, self-scheduled 30s poll loop. |
+| `realtime` | ADR [0007](../../adr/0007-ingest-swiss-gtfs-rt-datasets-via-30s-polling.md) / [0008](../../adr/0008-redpanda-as-immutable-snapshot-ledger.md) | Combined GTFS-RT (VehiclePosition/TripUpdate/Alert) feed — long-lived, self-scheduled 30s poll loop. |
 
 `service-alerts` is a separate system with its own diagrams, not covered here.
 

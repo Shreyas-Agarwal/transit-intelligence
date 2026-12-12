@@ -90,7 +90,7 @@ This retrospective is being written after the fact because the deviation was lar
 
 * Open a proper spec for the ingestion rebuild, retroactively, so this substantial and valuable piece of work has its own honest record instead of borrowing Sprint 04's.
 * Carry Sprint 04's five original objectives into Sprint 05 (`docs/roadmap/phase-1/sprint-05/sprint-spec.md`), now that the ingestion foundation they depend on actually exists — arguably a better position to attempt them from than the one Sprint 04 started in.
-* Renumber the network representation ADR to 0014 in Sprint 05, and confirm it's still free before writing it.
+* Renumber the network representation ADR in Sprint 05 and confirm the number is still free before writing it. (Correction: 0014 was suggested here but was already taken by the downloader V2 ADR; the network representation ADR is now **0015**.)
 * Note in the roadmap that `apps/network-explorer` / Analytics Studio has been spun out to its own repository and is no longer part of Transit Intelligence's scope, so future readers don't go looking for it here.
 * When a sprint's priority shifts mid-flight going forward, update or replace its spec in the same week — not 49 days and one retrospective later.
 
