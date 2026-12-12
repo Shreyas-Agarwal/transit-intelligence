@@ -27,7 +27,7 @@ Stage 4. The bullets below describe the state at the end of Sprint 05.
   raw strings. Nine snapshots present, `20260801` … `20261210`.
 * **Silver (static) and the network:** `domains/ingestion/transform`, contract version 2
   ([ADR 0015](../architecture/adr/0015-transit-network-representation-and-silver-data-contract.md),
-  status **Proposed**). Typed columns, quarantine-based tolerance, stable derived keys,
+  Accepted). Typed columns, quarantine-based tolerance, stable derived keys,
   coordinate boundary, service calendar, station-level graph, per-weekday/time-band weights,
   walking transfers, baseline analytics, and a snapshot-to-snapshot comparison.
   Output: `data/silver/static/<version>/`, `data/silver/graph/<version>/`,
@@ -54,7 +54,6 @@ decoder, Redpanda producer) but has **no tests and has never been verified**; th
 | --- | --- | --- |
 | **Geographic boundary** of "Zurich" | lat 47.32–47.46, lon 8.44–8.63 | A box cannot express the city limit and admits neighbouring municipalities; a polygon is a new data source. Part of ADR 0015. |
 | **`feat/ingestion-v3`** (MinIO + Polaris + Iceberg) | parked | Changes how Bronze is stored; conflicts with ADR 0014's local-first design. Must be decided before Stage 7 storage. |
-| **Accept ADR 0015** | Proposed | |
 | **Operator grouping** (e.g. two *Aargau Verkehr AG* ids) | none | Deferred from profiling. |
 
 ---

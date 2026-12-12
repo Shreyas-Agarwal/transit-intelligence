@@ -27,7 +27,7 @@ Numbers are never reused.
 | [0012](0012-browser-local-self-service-analytics-studio.md) | Browser-local static analytics | Accepted |
 | [0013](0013-adopt-polyglot-domain-driven-monorepo-architecture.md) | Domain-first monorepo and languages | Accepted |
 | [0014](0014-local-first-durable-state-gtfs-static-downloader.md) | Local-first static downloader | Accepted |
-| [0015](0015-transit-network-representation-and-silver-data-contract.md) | Network model and Silver data contract | Proposed (implemented) |
+| [0015](0015-transit-network-representation-and-silver-data-contract.md) | Network model and Silver data contract | Accepted |
 | [0016](0016-silver-reliability-model.md) | Silver reliability model | Accepted |
 | [0017](0017-edge-geometry.md) | Edge geometry | Accepted |
 
