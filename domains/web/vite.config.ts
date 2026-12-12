@@ -1,7 +1,18 @@
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
-import { defineConfig } from 'vite';
+import { createLogger, defineConfig } from 'vite';
+
+// DuckDB's package ships source maps that point outside itself, so the dev server
+// warns once per source file, well over a hundred lines. Drop that message only.
+const logger = createLogger();
+const warnOnce = logger.warnOnce.bind(logger);
+logger.warnOnce = (message, options) => {
+	const noise =
+		message.includes('points to a source file outside its package') && message.includes('@duckdb');
+	if (!noise) warnOnce(message, options);
+};
 
 export default defineConfig({
+	customLogger: logger,
 	plugins: [sveltekit({ adapter: adapter() })]
 });
