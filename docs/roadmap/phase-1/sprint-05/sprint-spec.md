@@ -2,7 +2,7 @@
 
 ## Sprint Information
 
-* **Period:** August 10, 2026 – August 16, 2026
+* **Period:** December 14, 2026 – December 20, 2026 (re-dated; originally August 10 – 16, 2026, which passed without the sprint being run)
 * **Theme:** Transit Network Modeling Foundation (carried over from Sprint 04)
 * **Branch:** `feat/network-modeling`
 
@@ -20,7 +20,7 @@ Sprint 04 was specified with this exact theme and these exact five objectives. I
 Nothing below is new work. It is Sprint 04's specification carried forward verbatim, with three corrections:
 
 1. **Branch name.** Sprint 04 named `feat/network-modeling` but no such branch was ever created. This sprint claims it for real.
-2. **ADR number.** Sprint 04 reserved ADR 0013 for the network representation decision (Objective 3). ADR 0013 was spent during the off-plan work on an unrelated decision ("Adopt Domain-First Workspace Organization"). This sprint's network representation ADR is renumbered to **ADR 0014**. Whoever picks up Sprint 06 should confirm 0014 is still free before writing it — the same check that was skipped last time.
+2. **ADR number.** Sprint 04 reserved ADR 0013 for the network representation decision (Objective 3). ADR 0013 was spent during the off-plan work on an unrelated decision ("Adopt Domain-First Workspace Organization"). This sprint's network representation ADR is renumbered to **ADR 0015** (ADR 0014 is already taken by "Local-First, Durable-State Architecture for the GTFS Static Downloader (V2)"; the original renumbering to 0014 collided with it). Whoever writes it should confirm 0015 is still free before writing it — the same check that was skipped last time.
 3. **Foundation.** The ingestion rebuild that displaced Sprint 04 (Rust static + realtime ingestion, Bronze/Silver transform pipeline, `gtfs_s` retirement) is now merged. The Zurich GTFS subset this sprint operates on is produced by that pipeline rather than by the standalone `gtfs_s` scripts sprint-04 would have used. This does not change any objective below — it changes where the input Parquet files come from.
 
 If Sprint 05 also fails to deliver these objectives, that is no longer a one-off — open that conversation explicitly rather than writing a Sprint 06 carryover notice that just repeats this one.
@@ -254,7 +254,7 @@ Document rationale.
 ### Deliverable
 
 ```text
-ADR 0014
+ADR 0015
 Transit Network Representation
 ```
 

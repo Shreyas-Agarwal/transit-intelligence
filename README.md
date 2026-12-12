@@ -93,7 +93,7 @@ A full architectural breakdown, including data flow diagrams and module boundari
 | Frontend | React / TypeScript / Vite |
 | Observability | Prometheus, Grafana |
 
-Technology selection rationale is documented separately in [`docs/architecture/technology-rationale.md`](docs/architecture/technology-rationale.md).
+Technology selection is recorded in the [Architecture Decision Records](docs/architecture/adr/).
 
 ---
 
@@ -156,10 +156,9 @@ This repository is public to support discussion and review of the architecture r
 ## Documentation
 
 - [Architecture Overview](docs/architecture/) — system boundaries, module contracts, and data flow
-- [Technology Rationale](docs/architecture/technology-rationale.md) — role and selection criteria for each platform component
-- [Architecture Decision Records](docs/adr/) — sequential record of architectural decisions
-- [Development Guide](docs/development/) — running and inspecting individual services in their current state
-- [ARCHITECTURE.md](ARCHITECTURE.md) — block diagram and communication breakdown
+- [Architecture Decision Records](docs/architecture/adr/) — sequential record of architectural decisions
+- [Runbooks](docs/runbooks/) — running and inspecting individual services in their current state
+- [ARCHITECTURE.md](docs/ARCHITECTURE.md) — block diagram and communication breakdown
 - [AGENTS.md](AGENTS.md) — guidelines for human-agent coordination in this repository
 
 ### Related Engineering Projects
@@ -185,4 +184,4 @@ These repositories evaluate architectural alternatives that inform, but are inte
 
 ## Contributing
 
-Contributions are welcome. Please review the architectural documentation in `docs/architecture/` and open ADRs in `docs/adr/` before proposing structural changes. See `AGENTS.md` for repository conventions.
+Contributions are welcome. Please review the architectural documentation in `docs/architecture/` and open ADRs in `docs/architecture/adr/` before proposing structural changes. See `AGENTS.md` for repository conventions.

@@ -137,6 +137,6 @@ This recommendation should be referenced in the next ADR that governs analytics 
 
 ## References
 
-- [ADR 0008 — Redpanda as Immutable Temporal Snapshot Ledger](../adr/008-redpanda-as-immutable-snapshot-ledger.md)
+- [ADR 0008 — Redpanda as Immutable Temporal Snapshot Ledger](../adr/0008-redpanda-as-immutable-snapshot-ledger.md)
 - [GTFS-RT Domain Mapping](./gtfs-rt-domain-mapping.md)
 - [Redpanda Topic Configuration](./redpanda-topic-configuration.md)

@@ -13,6 +13,7 @@ def test_valid_snapshot_writes_silver_artifacts(bronze_root, silver_root, good_t
     result = transform_snapshot(Snapshot(version="gtfs_fp2026_20260805", path=snapshot_dir))
 
     assert result.validation.passed
+    assert result.silver_path is not None
     assert result.silver_path == silver_root / "gtfs_fp2026_20260805"
     assert result.artifact_row_counts is not None
 
@@ -34,6 +35,7 @@ def test_optional_tables_flow_through_to_silver(
     result = transform_snapshot(Snapshot(version="gtfs_fp2026_20260805", path=snapshot_dir))
 
     assert result.validation.passed
+    assert result.silver_path is not None
     assert result.artifact_row_counts is not None
     for expected in ("calendar", "calendar_dates", "agencies", "frequencies"):
         assert expected in result.artifact_row_counts

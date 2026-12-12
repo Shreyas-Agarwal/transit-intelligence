@@ -167,7 +167,7 @@ The specialised entity-level topics (`transit.vehicles`, etc.) should **not** be
 
 ## References
 
-- [ADR 0008 — Redpanda as Immutable Temporal Snapshot Ledger](../adr/008-redpanda-as-immutable-snapshot-ledger.md)
+- [ADR 0008 — Redpanda as Immutable Temporal Snapshot Ledger](../adr/0008-redpanda-as-immutable-snapshot-ledger.md)
 - [ADR 0010 — Polyglot Runtime Architecture](../adr/0010-adopt-polyglot-runtime-architecture.md)
 - [GTFS-RT Feed Structure](./gtfs-rt-feed-structure.md)
 - [Redpanda Topic Configuration](./redpanda-topic-configuration.md)
