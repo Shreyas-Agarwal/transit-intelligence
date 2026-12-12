@@ -166,6 +166,18 @@
 						· snapshot {network.meta.snapshot.slice(-8)}
 					</span>
 				{/if}
+				<span class="key">
+					<svg width="22" height="10" aria-hidden="true">
+						<path
+							d="M1 5H21"
+							style="stroke: var(--mid); stroke-width: 1.2; stroke-dasharray: 6 4"
+						/>
+					</svg>
+					Country border
+				</span>
+				<a class="lnk credit" href="https://www.openstreetmap.org/copyright">
+					Water and borders © OpenStreetMap contributors
+				</a>
 			</div>
 		</div>
 	</main>
@@ -264,6 +276,10 @@
 	}
 	.count {
 		color: var(--ink3);
+	}
+	.credit {
+		color: var(--ink3);
+		pointer-events: auto;
 	}
 	.break {
 		flex-basis: 100%;

@@ -1,6 +1,7 @@
 /**
  * The map itself, in plain TypeScript (ADR 0013). No basemap and no outside
- * requests: the network is drawn on paper at real coordinates.
+ * requests: the network is drawn on paper at real coordinates, over water and
+ * borders from a committed file (ADR 0018).
  */
 import * as maplibre from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -29,6 +30,9 @@ function theme() {
 		paper: value('--paper'),
 		plate: value('--plate'),
 		ink: value('--ink'),
+		lake: value('--lake'),
+		shore: value('--shore'),
+		mid: value('--mid'),
 		lines: [0, 1, 2, 3].map((i) => value(`--w${i}`)),
 		widths: [0, 1, 2, 3].map((i) => Number(value(`--sw${i}`))),
 		modes: [...MODES, 'other'].map((mode) => [mode, value(`--m-${mode}`)] as const)
@@ -40,6 +44,10 @@ function byClass(values: (string | number)[]): maplibre.ExpressionSpecification 
 	const [first, ...rest] = values;
 	const steps = rest.flatMap((v, i) => [i + 1, v]);
 	return ['step', ['get', 'class'], first, ...steps] as unknown as maplibre.ExpressionSpecification;
+}
+
+function kind(name: string): maplibre.ExpressionSpecification {
+	return ['==', ['get', 'kind'], name];
 }
 
 export class NetworkMap {
@@ -60,11 +68,20 @@ export class NetworkMap {
 			style: {
 				version: 8,
 				sources: {
+					// Absolute, because the worker that loads it has no page address to start from.
+					context: {
+						type: 'geojson',
+						data: new URL('/context/context.geojson', location.href).href
+					},
 					lines: { type: 'geojson', data: empty },
 					stations: { type: 'geojson', data: empty }
 				},
 				layers: [
 					{ id: 'paper', type: 'background' },
+					{ id: 'lakes', type: 'fill', source: 'context', filter: kind('lake') },
+					{ id: 'rivers', type: 'line', source: 'context', filter: kind('river') },
+					{ id: 'borders', type: 'line', source: 'context', filter: kind('border') },
+					{ id: 'city', type: 'line', source: 'context', filter: kind('city') },
 					{ id: 'lines', type: 'line', source: 'lines', layout: { 'line-cap': 'round' } },
 					{ id: 'stations', type: 'circle', source: 'stations' }
 				]
@@ -183,6 +200,25 @@ export class NetworkMap {
 				] as unknown as maplibre.ExpressionSpecification)
 			: byClass(t.lines);
 		this.map.setPaintProperty('paper', 'background-color', t.paper);
+		this.map.setPaintProperty('lakes', 'fill-color', t.lake);
+		// A stronger edge keeps a pale lake visible against the paper.
+		this.map.setPaintProperty('lakes', 'fill-outline-color', t.shore);
+		this.map.setPaintProperty('rivers', 'line-color', t.shore);
+		this.map.setPaintProperty('rivers', 'line-width', [
+			'interpolate',
+			['linear'],
+			['zoom'],
+			8,
+			1,
+			14,
+			5
+		]);
+		this.map.setPaintProperty('borders', 'line-color', t.mid);
+		this.map.setPaintProperty('borders', 'line-width', 1.2);
+		this.map.setPaintProperty('borders', 'line-dasharray', [5, 3]);
+		this.map.setPaintProperty('city', 'line-color', t.mid);
+		this.map.setPaintProperty('city', 'line-width', 1);
+		this.map.setPaintProperty('city', 'line-dasharray', [1, 3]);
 		this.map.setPaintProperty('lines', 'line-color', colour);
 		this.map.setPaintProperty('lines', 'line-offset', [
 			'interpolate',
