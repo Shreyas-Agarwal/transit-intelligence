@@ -13,6 +13,7 @@ snapshot:
    something broken" invariant.
 3. Derive the Zurich operational subset (ADR 0011 — `subset.py`) and publish
    it to `data/silver/static/<version>/`, advancing `latest` (`silver_paths.py`).
+   Publication happens after step 4, so the output carries `suitability.json`.
 4. Derive the canonical transit graph (`graph.py`) from that *same* version's
    tables and publish it to `data/silver/graph/<version>/`, advancing its own
    `latest` — never from an independently-resolved `latest`, since the
@@ -31,7 +32,7 @@ from pathlib import Path
 
 import polars as pl
 
-from .diagnostics import build_manifest, write_diagnostics
+from .diagnostics import build_manifest, write_diagnostics, write_suitability
 from .graph import TransitGraph, build_transit_graph
 from .identity import StationAliases, build_identity_map, load_station_aliases
 from .ids import KeyCollisionError
@@ -39,6 +40,15 @@ from .reliability import REJECT_LIMITS, Check, Severity, mark_relationships
 from .silver_paths import SilverLayout, graph_root
 from .snapshots import Snapshot
 from .subset import ZurichConfig, build_zurich_subset
+from .suitability import (
+    BROKEN_TRIP_SHARE,
+    HUB_COUNT,
+    STATION_DEFECT_SHARE,
+    UNRESOLVED_EVENT_SHARE,
+    UNTIMED_EVENT_SHARE,
+    assess,
+    region_facts,
+)
 from .validate import ROW_COUNT_RANGE, ValidationReport, validate_snapshot
 
 logger = logging.getLogger(__name__)
@@ -56,6 +66,8 @@ class TransformResult:
     graph_path: Path | None = None
     graph_row_counts: dict[str, int] | None = None
     diagnostics_path: Path | None = None
+    # use -> {status, reasons, provisional}; None for a rejected snapshot.
+    suitability: dict[str, dict[str, object]] | None = None
 
 
 def _load_tables(snapshot: Snapshot) -> dict[str, pl.LazyFrame]:
@@ -87,15 +99,15 @@ def _write_meta(
     (directory / "contract.json").write_text(json.dumps(payload, indent=2, sort_keys=True))
 
 
-def _write_silver_snapshot(
+def _stage_silver_snapshot(
     snapshot: Snapshot,
     artifacts: dict[str, pl.DataFrame],
     report: ValidationReport,
     manifest: dict[str, object],
     quarantine: dict[str, pl.DataFrame],
 ) -> Path:
-    layout = SilverLayout()
-    staging_dir = layout.staging_dir(snapshot.version)
+    """Writes the static output to staging; `_publish` makes it visible."""
+    staging_dir = SilverLayout().staging_dir(snapshot.version)
     staging_dir.mkdir(parents=True, exist_ok=True)
 
     for name, df in artifacts.items():
@@ -113,8 +125,12 @@ def _write_silver_snapshot(
         row_counts={name: df.height for name, df in artifacts.items()},
         quarantined_rows={name: df.height for name, df in quarantine.items()},
     )
-    final_dir = layout.publish(staging_dir, snapshot.version)
-    layout.advance_latest_if_newer(snapshot.version)
+    return staging_dir
+
+
+def _publish(layout: SilverLayout, staging_dir: Path, version: str) -> Path:
+    final_dir = layout.publish(staging_dir, version)
+    layout.advance_latest_if_newer(version)
     return final_dir
 
 
@@ -123,6 +139,7 @@ def _write_graph_snapshot(
     graph: TransitGraph,
     report: ValidationReport,
     manifest: dict[str, object],
+    suitability: dict[str, dict[str, object]],
 ) -> Path:
     layout = SilverLayout(graph_root())
     staging_dir = layout.staging_dir(snapshot.version)
@@ -139,11 +156,11 @@ def _write_graph_snapshot(
         diagnostics=graph.diagnostics,
     )
 
+    write_suitability(staging_dir, suitability)
+
     # Only reached once every file above is written — `publish` never sees a
     # half-written staging dir, so `latest` never advances to one either.
-    final_dir = layout.publish(staging_dir, snapshot.version)
-    layout.advance_latest_if_newer(snapshot.version)
-    return final_dir
+    return _publish(layout, staging_dir, snapshot.version)
 
 
 def _config(aliases: StationAliases) -> dict[str, object]:
@@ -152,6 +169,13 @@ def _config(aliases: StationAliases) -> dict[str, object]:
         "boundary": asdict(ZurichConfig()),
         "reject_limits": {f"{t}.{f}": limit for (t, f), limit in REJECT_LIMITS.items()},
         "row_count_range": ROW_COUNT_RANGE,
+        "suitability": {
+            "hubs": HUB_COUNT,
+            "station_defect_share": STATION_DEFECT_SHARE,
+            "broken_trip_share": BROKEN_TRIP_SHARE,
+            "untimed_event_share": UNTIMED_EVENT_SHARE,
+            "unresolved_event_share": UNRESOLVED_EVENT_SHARE,
+        },
         "station_aliases": sorted([*key, canonical] for key, canonical in aliases.items()),
     }
 
@@ -180,9 +204,8 @@ def transform_snapshot(snapshot: Snapshot) -> TransformResult:
                 )  # fmt: skip
             )
             manifest["outcome"] = "rejected"
-    diagnostics_path = write_diagnostics(snapshot, report, manifest)
-
     if subset is None or report.conformed is None:
+        diagnostics_path = write_diagnostics(snapshot, report, manifest)
         return TransformResult(
             snapshot=snapshot,
             validation=report,
@@ -198,9 +221,10 @@ def transform_snapshot(snapshot: Snapshot) -> TransformResult:
     artifacts["identity_map"] = build_identity_map(subset.stops, subset.routes).with_columns(
         pl.lit(snapshot.version).alias("snapshot_id")
     )
-    silver_path = _write_silver_snapshot(
+    staged = _stage_silver_snapshot(
         snapshot, artifacts, report, manifest, report.conformed.quarantine
     )
+    facts = region_facts(artifacts)
     # Everything the later steps need from the subset, then let the (large)
     # artifact frames go: they're on disk now, and holding them through graph
     # construction is what pushes peak memory past the ~3 GB budget.
@@ -209,18 +233,32 @@ def transform_snapshot(snapshot: Snapshot) -> TransformResult:
     artifact_row_counts = {name: df.height for name, df in artifacts.items()}
     del subset, artifacts
 
-    graph_path: Path | None = None
-    graph_row_counts: dict[str, int] | None = None
+    graph: TransitGraph | None = None
     try:
         graph = build_transit_graph(tables, stops, service_days)
-        graph_path = _write_graph_snapshot(snapshot, graph, report, manifest)
-        graph_row_counts = {name: df.height for name, df in graph.artifacts().items()}
     except Exception:
-        logger.exception(
-            "graph construction failed for snapshot %s; static Silver output at %s is unaffected",
+        logger.exception("graph construction failed for snapshot %s", snapshot.version)
+
+    suitability = assess(report.checks, facts, graph)
+    write_suitability(staged, suitability)
+    silver_path = _publish(SilverLayout(), staged, snapshot.version)
+
+    graph_path: Path | None = None
+    graph_row_counts: dict[str, int] | None = None
+    network = suitability["network_construction"]
+    if graph is not None and network["status"] == "unsuitable":
+        logger.error(
+            "snapshot %s: graph not published, unsuitable for network construction: %s",
             snapshot.version,
-            silver_path,
+            network["reasons"],
         )
+    elif graph is not None:
+        try:
+            graph_path = _write_graph_snapshot(snapshot, graph, report, manifest, suitability)
+            graph_row_counts = {name: df.height for name, df in graph.artifacts().items()}
+        except Exception:
+            logger.exception("publishing the graph failed for snapshot %s", snapshot.version)
+    diagnostics_path = write_diagnostics(snapshot, report, manifest, suitability)
 
     return TransformResult(
         snapshot=snapshot,
@@ -230,4 +268,5 @@ def transform_snapshot(snapshot: Snapshot) -> TransformResult:
         graph_path=graph_path,
         graph_row_counts=graph_row_counts,
         diagnostics_path=diagnostics_path,
+        suitability=suitability,
     )

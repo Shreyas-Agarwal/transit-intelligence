@@ -2,7 +2,8 @@
 
 Every run writes `data/silver/diagnostics/<snapshot_id>/`, rejected snapshots
 included: `checks.parquet` (one row per check), `records.parquet` (provenance
-for affected records, capped per check) and `manifest.json`.
+for affected records, capped per check), `manifest.json` and, for accepted
+snapshots, `suitability.json`.
 """
 
 from __future__ import annotations
@@ -128,7 +129,10 @@ def checks_frame(snapshot_id: str, report: ValidationReport) -> pl.DataFrame:
 
 
 def write_diagnostics(
-    snapshot: Snapshot, report: ValidationReport, manifest: dict[str, object]
+    snapshot: Snapshot,
+    report: ValidationReport,
+    manifest: dict[str, object],
+    suitability: dict[str, dict[str, object]] | None = None,
 ) -> Path:
     layout = SilverLayout(diagnostics_root())
     staging = layout.staging_dir(snapshot.version)
@@ -138,4 +142,10 @@ def write_diagnostics(
     frame = pl.concat(records) if records else pl.DataFrame(schema=RECORDS_SCHEMA)
     frame.write_parquet(staging / "records.parquet")
     (staging / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True))
+    if suitability is not None:
+        write_suitability(staging, suitability)
     return layout.publish(staging, snapshot.version)
+
+
+def write_suitability(directory: Path, suitability: dict[str, dict[str, object]]) -> None:
+    (directory / "suitability.json").write_text(json.dumps(suitability, indent=2, sort_keys=True))

@@ -211,7 +211,8 @@ Accepting a snapshot does not say it fits every purpose. `suitability.json` give
 `degraded` means a relevant defect exists below those limits. A **hub** is one of the 50 busiest
 stations in the region by daily trips. A **bridge** station is one whose removal disconnects the
 network. A hub or bridge is **affected** when its location is unusable, or more than 0.1% of its
-stop events belong to a broken trip or lack a time.
+stop events belong to a broken trip. Missing times do not count here: they do not change topology,
+and they are judged under reliability analysis.
 
 The last three uses have no consumer yet, so their rules are provisional. Suitability covers
 defects the pipeline can detect. It cannot tell that the publisher left out a trip.
@@ -232,6 +233,10 @@ construction is `unsuitable`.
   day, not the interval between departures: thirty trips in the first hour of a three-hour band
   read the same as thirty spread evenly. Routing needs departure intervals computed from
   `stop_times`.
+* Known limitation: a stop that loses its coordinates cannot be known to be inside the region. If
+  no regional trip reaches it through another inside stop, it leaves the regional network, is not
+  counted as a hub, and shows up only as `degraded`. The reject limit on coordinates bounds how many
+  stops this can happen to, not which.
 * Known limitation: a `stop_times` row with a blank `trip_id` cannot be attributed to a trip, so
   its trip cannot be marked broken and may join the neighbouring stops. Only the 0.01% reject limit
   bounds this.
