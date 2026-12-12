@@ -11,9 +11,11 @@
 
 ## Re-scoping (2026-12-13)
 
-Objectives 1 and 2 are done, and a timetable comparer was added on the network page
-([ADR 0019](../../../architecture/adr/0019-comparison-api.md)). Objective 3 is built:
-positions are worked out in the browser rather than precomputed. Objective 4 remains.
+A timetable comparer, not in this specification, was added on the network page
+([ADR 0019](../../../architecture/adr/0019-comparison-api.md)). Objectives 1 to 3 were delivered;
+vehicle positions are worked out in the browser rather than precomputed. Objective 4, real-time,
+was not started. The sprint is closed: see the [closure report](closure-report.md) and
+[retrospective](sprint-retrospective.md).
 
 ---
 
