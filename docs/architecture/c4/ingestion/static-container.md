@@ -39,7 +39,7 @@ C4Container
   the design doc, the filesystem (specifically the sidecars) is authoritative for what's *installed* — the manifest
   is a derived, rebuildable cache over it, never the other way around. `.work/` is a second, independent durable
   record — of what's *supposed to happen* to each version — that the filesystem's installed-state can override but
-  never the reverse (see [DD-001 §Durable Work State & Reconciliation](../../design/DD-001-gtfs-static-downloader.md#durable-work-state--reconciliation)).
+  never the reverse (see [DD-001 §Durable Work State & Reconciliation](../../../design/DD-001-gtfs-static-downloader.md#durable-work-state--reconciliation)).
 * This container-level view is deliberately unchanged in shape from V1: reconciliation, the work queue, resource
   permits, and observability are all internal to how `ckan_bin` does its job, not new containers or new external
   dependencies. See [static-component.md](static-component.md) for where that internal structure actually lives.

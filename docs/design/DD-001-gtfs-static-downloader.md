@@ -10,7 +10,7 @@ The downloader deliberately stops at producing a structurally sound, durable Par
 
 For the container/component structure of the wider ingestion domain, see the relevant C4 architecture documentation. For the rationale behind individual architectural choices, see the related ADRs listed under [See Also](#see-also).
 
-**This document describes V2** — the architecture as it stands after a 12-phase incremental evolution from a simpler V1 (single semaphore, no durable per-version state, wholesale staging wipe on every restart, no observability). V2 is local-first and single-process by design, not a stepping stone left half-finished toward a distributed system; that direction was deliberately considered and explicitly not taken (see [Design Evolution](#design-evolution)). The full phase-by-phase record — what was tried, what was measured, what was reversed — lives in [IMPL-001](../implementation/IMPL-001-gtfs-static-downloader-V1.md); this document states only the current, settled design.
+**This document describes V2** — the architecture as it stands after a 12-phase incremental evolution from a simpler V1 (single semaphore, no durable per-version state, wholesale staging wipe on every restart, no observability). V2 is local-first and single-process by design, not a stepping stone left half-finished toward a distributed system; that direction was deliberately considered and explicitly not taken (see [Design Evolution](#design-evolution)). This document states only the current design.
 
 ---
 
@@ -736,7 +736,7 @@ The `latest` symlink is the durable current-version pointer.
 
 ## Design Evolution
 
-V2 was built as a deliberately incremental, 12-phase evolution from V1 (single semaphore, no durable per-version state, wholesale staging wipe on every restart, no observability) — never more than one phase's worth of change without review. The original mid-plan direction (Phase 7: replace the global execution lock with per-version worker ownership, leases, heading toward a Redis-ready distributed design) was cut entirely by a roadmap revision before any of it was built, in favor of the local-first phases this document describes: observability, benchmarking, reliability hardening, an architecture review, performance tuning, and this finalization. That pivot, the reasoning behind it, and every phase's own review discussion are recorded in full in [IMPL-001](../implementation/IMPL-001-gtfs-static-downloader-V1.md); this document states only where that process landed.
+V2 was built as a deliberately incremental, 12-phase evolution from V1 (single semaphore, no durable per-version state, wholesale staging wipe on every restart, no observability) — never more than one phase's worth of change without review. The original mid-plan direction (Phase 7: replace the global execution lock with per-version worker ownership, leases, heading toward a Redis-ready distributed design) was cut entirely by a roadmap revision before any of it was built, in favor of the local-first phases this document describes: observability, benchmarking, reliability hardening, an architecture review, performance tuning, and this finalization. The reasoning is recorded in [ADR 0014](../architecture/adr/0014-local-first-durable-state-gtfs-static-downloader.md).
 
 The architecture review (implementation-plan Phase 10) concluded the local, single-process design is sufficient for the actual workload: no failure mode, concurrency edge case, or performance question encountered across the whole process required a mechanism this architecture doesn't already have.
 
@@ -768,12 +768,9 @@ If any of these become real requirements, they warrant a fresh design pass again
 
 ## See Also
 
-- [IMPL-001: GTFS Static Downloader V2 — Implementation Log](../implementation/IMPL-001-gtfs-static-downloader-V1.md) — the full phase-by-phase record behind this document: what was tried, measured, reversed, and why, including the real production trace and benchmark data behind [Benchmark Methodology & Results](#benchmark-methodology--results).
 - [Runbook: Downloading the Swiss GTFS Static Timetable](../runbooks/gtfs-static-timetable-download.md) — the manual process this component replaces and the upstream feed reference.
-- [ADR 0011 — GTFS Static Preprocessing and Zurich Operational Subset Strategy](../adr/0011-gtfs-static-preprocessing-and-zurich-subset-strategy.md) — defines the downstream operational subset and its processing assumptions.
-- [C4 Model — Ingestion](../architecture/c4/ingestion.md) — the container/component structure surrounding the `ckan` crate.
-- [DD-002: GTFS Static Transformation](./DD-002-gtfs-static-transformation.md) — downstream transformation of published Parquet snapshots, once documented.
-- [ADR: Rust for Systems-Oriented Ingestion](../architecture/adr/ADR-XXX-rust-for-systems-oriented-ingestion.md) — formalizes Rust's role in ingestion infrastructure if/when that governance decision is recorded separately.
+- [ADR 0011 — GTFS Static Preprocessing and Zurich Operational Subset Strategy](../architecture/adr/0011-gtfs-static-preprocessing-and-zurich-subset-strategy.md) — defines the downstream operational subset and its processing assumptions.
+- [C4 Model — Ingestion](../architecture/c4/ingestion/README.md) — the container/component structure surrounding the `ckan` crate.
 
 ---
 

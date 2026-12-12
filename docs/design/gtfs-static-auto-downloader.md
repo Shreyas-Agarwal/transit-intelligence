@@ -1,5 +1,8 @@
 # Design: GTFS Static Auto-Downloader & Updater
 
+> **Superseded** by [DD-001](DD-001-gtfs-static-downloader.md), which describes the downloader as
+> it is now. This file is kept only because code comments cite its section numbers.
+
 ## Status
 
 Implemented — see the `ckan` crate under `domains/ingestion/`. This document reflects the design as built, including the CKAN API schema/auth details confirmed during implementation.
@@ -7,7 +10,7 @@ Implemented — see the `ckan` crate under `domains/ingestion/`. This document r
 ## Related documents
 
 * [Runbook: Downloading the Swiss GTFS Static Timetable](../runbooks/gtfs-static-timetable-download.md) — source URL, naming conventions, and the manual process this design replaces.
-* [ADR 0011 — GTFS Static Preprocessing and Zurich Operational Subset Strategy](../adr/0011-gtfs-static-preprocessing-and-zurich-subset-strategy.md) — lists "Static Feed Automation" as future work; this is that work.
+* [ADR 0011 — GTFS Static Preprocessing and Zurich Operational Subset Strategy](../architecture/adr/0011-gtfs-static-preprocessing-and-zurich-subset-strategy.md) — lists "Static Feed Automation" as future work; this is that work.
 
 ---
 

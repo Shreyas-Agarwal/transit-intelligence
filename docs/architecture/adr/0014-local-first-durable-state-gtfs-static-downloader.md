@@ -11,7 +11,6 @@ Accepted
 ## Related
 
 - [DD-001: GTFS Static Auto-Downloader](../../design/DD-001-gtfs-static-downloader.md) — the full technical design this ADR's decision is realized in.
-- [IMPL-001: GTFS Static Downloader V2 — Implementation Log](../../implementation/IMPL-001-gtfs-static-downloader-V1.md) — the phase-by-phase record this ADR summarizes the outcome of.
 
 ---
 
@@ -39,7 +38,7 @@ The resulting architecture:
 - **Stage-aware crash recovery**: a fresh worker inspects the filesystem for durable, trustworthy evidence of prior progress and resumes from wherever a version actually got to, rather than restarting every stage from scratch on every retry.
 - **OpenTelemetry-compatible observability** (spans and metrics via the standard Rust `tracing` ecosystem), so a run's own timing, concurrency, and failure behavior are answerable from what it recorded, not inferred after the fact.
 
-None of this required, or leaves room implied for, per-version worker leases, a distributed queue, or multi-process orchestration. Every reliability, concurrency, and performance question raised while building this evolved architecture — including questions surfaced by real production traces, not just synthetic testing — was answerable inside a single local process. The architecture review conducted partway through this plan (documented in IMPL-001) reached the same conclusion explicitly: the local, single-process design is sufficient for the actual workload.
+None of this required, or leaves room implied for, per-version worker leases, a distributed queue, or multi-process orchestration. Every reliability, concurrency, and performance question raised while building this evolved architecture — including questions surfaced by real production traces, not just synthetic testing — was answerable inside a single local process. The architecture review conducted partway through this plan reached the same conclusion explicitly: the local, single-process design is sufficient for the actual workload.
 
 ### Why this was reconsidered, not simply followed as originally planned
 

@@ -185,6 +185,6 @@ Repartitioning requires topic recreation and consumer offset reset — plan acco
 
 ## References
 
-- [ADR 0008 — Redpanda as Immutable Temporal Snapshot Ledger](../adr/0008-redpanda-as-immutable-snapshot-ledger.md)
+- [ADR 0008 — Redpanda as Immutable Temporal Snapshot Ledger](../architecture/adr/0008-redpanda-as-immutable-snapshot-ledger.md)
 - [GTFS-RT Domain Mapping](./gtfs-rt-domain-mapping.md)
 - [Local Redpanda Setup](../runbooks/local-redpanda-setup.md)
