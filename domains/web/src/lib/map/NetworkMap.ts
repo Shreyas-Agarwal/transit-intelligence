@@ -11,6 +11,7 @@ import type { FeatureCollection } from 'geojson';
 import type { Diff, DiffSegment } from '../data/comparison';
 import type { Meta } from '../data/network';
 import { placeLabels } from './labels';
+import { VehicleLayer } from './VehicleLayer';
 import { laneOffsets, MODES, modeSlot, type Dot, type Line } from './weights';
 
 maplibre.setWorkerUrl(workerUrl);
@@ -35,6 +36,7 @@ const DIFF_LAYERS = [
 ] as const;
 const DIFF_IDS = DIFF_LAYERS.map((layer) => `diff-${layer.state}`);
 const NETWORK_IDS = ['lines', 'stations'];
+const TRACK_IDS = ['tracks', 'route', 'route-stops'];
 
 const empty: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
@@ -80,6 +82,9 @@ export class NetworkMap {
 	private loaded = false;
 	private byMode = false;
 	private diff: Diff | null = null;
+	private running = false;
+	/** The picked line's stops, which are then the only places named. */
+	private stops: { name: string; lon: number; lat: number }[] = [];
 	private themeWatch = new MutationObserver(() => {
 		if (this.loaded) this.redraw();
 	});
@@ -98,6 +103,9 @@ export class NetworkMap {
 					lines: { type: 'geojson', data: empty },
 					stations: { type: 'geojson', data: empty },
 					diff: { type: 'geojson', data: empty },
+					tracks: { type: 'geojson', data: empty },
+					route: { type: 'geojson', data: empty },
+					routeStops: { type: 'geojson', data: empty },
 					changedStops: { type: 'geojson', data: empty }
 				},
 				layers: [
@@ -108,6 +116,9 @@ export class NetworkMap {
 					{ id: 'city', type: 'line', source: 'context', filter: kind('city') },
 					{ id: 'lines', type: 'line', source: 'lines', layout: { 'line-cap': 'round' } },
 					{ id: 'stations', type: 'circle', source: 'stations' },
+					{ id: 'tracks', type: 'line', source: 'tracks' },
+					{ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round' } },
+					{ id: 'route-stops', type: 'circle', source: 'routeStops' },
 					...DIFF_LAYERS.map(({ state }) => ({
 						id: `diff-${state}`,
 						type: 'line' as const,
@@ -139,7 +150,7 @@ export class NetworkMap {
 		this.themeWatch.observe(document.documentElement, { attributeFilter: ['data-theme'] });
 
 		this.map.on('mousemove', (event) => {
-			if (!this.map.getLayer('lines')) return;
+			if (!this.map.getLayer('lines') || this.running) return;
 			const { x, y } = event.point;
 			const hit = this.map.queryRenderedFeatures(
 				[
@@ -185,9 +196,7 @@ export class NetworkMap {
 		await this.ready;
 		const zoomTo = diff?.focus && diff.focus.join() !== this.diff?.focus?.join() && diff.focus;
 		this.diff = diff;
-		for (const id of NETWORK_IDS) {
-			this.map.setLayoutProperty(id, 'visibility', diff ? 'none' : 'visible');
-		}
+		this.showLayers();
 		this.map.getSource<maplibre.GeoJSONSource>('diff')?.setData({
 			type: 'FeatureCollection',
 			features: (diff?.segments ?? []).map((segment, index) => ({
@@ -215,6 +224,73 @@ export class NetworkMap {
 			});
 		}
 		this.drawLabels();
+	}
+
+	/**
+	 * The links the running vehicles use, in place of the weighted network;
+	 * `route` is a picked line's, drawn stronger and zoomed to, with its `stops`.
+	 * `null` ends it.
+	 */
+	async showTracks(
+		tracks: [number, number][][] | null,
+		route: [number, number][][] = [],
+		stops: { name: string; lon: number; lat: number }[] = []
+	) {
+		await this.ready;
+		this.running = tracks !== null;
+		this.stops = stops;
+		this.showLayers();
+		const collection = (lines: [number, number][][]): FeatureCollection => ({
+			type: 'FeatureCollection',
+			features: lines.map((coordinates) => ({
+				type: 'Feature',
+				properties: {},
+				geometry: { type: 'LineString', coordinates }
+			}))
+		});
+		this.map.getSource<maplibre.GeoJSONSource>('tracks')?.setData(collection(tracks ?? []));
+		this.map.getSource<maplibre.GeoJSONSource>('route')?.setData(collection(route));
+		this.map.getSource<maplibre.GeoJSONSource>('routeStops')?.setData({
+			type: 'FeatureCollection',
+			features: stops.map((stop) => ({
+				type: 'Feature',
+				properties: {},
+				geometry: { type: 'Point', coordinates: [stop.lon, stop.lat] }
+			}))
+		});
+		this.drawLabels();
+		if (route.length) {
+			const bounds = new maplibre.LngLatBounds();
+			route.flat().forEach((point) => bounds.extend(point));
+			this.map.fitBounds(bounds, { padding: { top: 90, bottom: 170, left: 60, right: 60 } });
+		}
+	}
+
+	/** A canvas for vehicles; `onPoint` reports which one is under the pointer. */
+	vehicles(onPoint: (index: number | null) => void): VehicleLayer {
+		const layer = new VehicleLayer(this.map);
+		const move = (event: maplibre.MapMouseEvent) => {
+			const found = layer.at(event.point.x, event.point.y);
+			this.map.getCanvas().style.cursor = found === null ? '' : 'pointer';
+			onPoint(found);
+		};
+		this.map.on('mousemove', move);
+		const destroy = layer.destroy.bind(layer);
+		layer.destroy = () => {
+			this.map.off('mousemove', move);
+			destroy();
+		};
+		return layer;
+	}
+
+	private showLayers(): void {
+		const show = (ids: string[], visible: boolean) => {
+			for (const id of ids) {
+				this.map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
+			}
+		};
+		show(NETWORK_IDS, !this.diff && !this.running);
+		show(TRACK_IDS, this.running);
 	}
 
 	/** Colour lines by mode and separate the modes that share a link. */
@@ -264,6 +340,14 @@ export class NetworkMap {
 
 	private applyTheme(): void {
 		const t = theme();
+		this.map.setPaintProperty('tracks', 'line-color', t.lines[0]!);
+		this.map.setPaintProperty('tracks', 'line-width', 1);
+		this.map.setPaintProperty('route', 'line-color', t.lines[2]!);
+		this.map.setPaintProperty('route', 'line-width', 3);
+		this.map.setPaintProperty('route-stops', 'circle-radius', 3);
+		this.map.setPaintProperty('route-stops', 'circle-color', t.plate);
+		this.map.setPaintProperty('route-stops', 'circle-stroke-color', t.ink);
+		this.map.setPaintProperty('route-stops', 'circle-stroke-width', 1.2);
 		const widths = this.widths();
 		const colour = this.byMode
 			? ([
@@ -379,7 +463,9 @@ export class NetworkMap {
 		const { clientWidth, clientHeight } = this.map.getContainer();
 		const named: { name: string; lon: number; lat: number }[] = this.diff
 			? this.diff.stops
-			: this.dots;
+			: this.stops.length
+				? this.stops
+				: this.dots;
 		const placed = placeLabels(
 			named.map((place) => ({ ...place, ...this.map.project([place.lon, place.lat]) })),
 			clientWidth,

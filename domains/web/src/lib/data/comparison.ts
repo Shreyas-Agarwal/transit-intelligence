@@ -3,6 +3,8 @@
  * the map make of it.
  */
 
+import { get } from './api';
+
 export const STATUSES = [
 	'removed',
 	'added',
@@ -66,16 +68,6 @@ export interface Comparison {
 	new: { date: string; timetable: string; trips: number };
 	stations: { name: string; lon: number | null; lat: number | null }[];
 	lines: ComparedLine[];
-}
-
-async function get<T>(path: string): Promise<T> {
-	const unreachable = 'The comparison service could not be reached.';
-	const response = await fetch(path).catch(() => {
-		throw new Error(unreachable);
-	});
-	if (response.ok) return (await response.json()) as T;
-	const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
-	throw new Error(typeof body?.detail === 'string' ? body.detail : unreachable);
 }
 
 export function loadTimetables(): Promise<TimetableInfo[]> {
