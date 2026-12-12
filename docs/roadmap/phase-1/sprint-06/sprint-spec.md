@@ -11,7 +11,9 @@
 
 ## Re-scoping (2026-12-13)
 
-Objectives 1 and 2 are done. A timetable comparer on the network page is next; Objectives 3 and 4 are deferred until after it.
+Objectives 1 and 2 are done, and a timetable comparer was added on the network page
+([ADR 0019](../../../architecture/adr/0019-comparison-api.md)). Objective 3 is built:
+positions are worked out in the browser rather than precomputed. Objective 4 remains.
 
 ---
 
