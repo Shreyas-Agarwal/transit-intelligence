@@ -12,6 +12,11 @@ stands on; Stage 7 is the goal.
 
 ## 1. Where we are
 
+**Update, Silver hardening (contract version 3,
+[ADR 0016](../architecture/adr/0016-silver-reliability-model.md), Accepted):** done on
+`feat/silver-hardening`, ahead of Stage 4. The bullets below describe the state at the end of
+Sprint 05.
+
 ### Done and verified on the real nationwide feed
 
 * **Bronze:** Rust downloader (`domains/ingestion/extract/ckan`) → `data/bronze/static/<version>/`,
@@ -74,11 +79,14 @@ inside a **3 GB** budget (verify under a hard cap, see §5).
   are stable 53-bit integers, safe in JavaScript.
 * **Times are `Int32` seconds from the service-day start** (`arrival_secs`, `departure_secs`);
   values ≥ 86,400 are normal (a trip after midnight belongs to the *previous* service day).
-* **Station = `coalesce(didok, parent_station, stop_id)`.** `stop_station` roll-up is exact.
+* **Station = `coalesce(didok, parent_station, stop_id)`**, after aliases. The roll-up is exact.
+* Stops and nodes carry `geographic_scope` and `network_relation`; `location_state` may be
+  other than `ok`, so a map must handle a station without coordinates.
+* Consumers check `suitability.json` for their use.
 * `service_days (service_id, date)` says which trips run on a date.
 * Every output carries `contract.json` (version, boundary, row counts, diagnostics, warnings).
   Consumers must check `contract_version`.
-* `edge_weights` is `(edge_key, ISO weekday, time band, trips_per_day, headway_min)`; bands:
+* `edge_weights` is `(edge_key, ISO weekday, time band, trips_per_day, implied_average_headway_min)`; bands:
   `night` 0–6, `am_peak` 6–9, `midday` 9–16, `pm_peak` 16–19, `evening` 19–24 (source departure hour).
 
 ---

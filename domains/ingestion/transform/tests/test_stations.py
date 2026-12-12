@@ -14,7 +14,8 @@ STOPS = pl.DataFrame(
         "location_type": [1, 0, 0, 0, 0],
         "parent_station": [None, "Parent8503000", "Parent8503000", None, None],
         "didok": ["8503000", "8503000", "8503000", "8503001", None],
-        "stop_type": ["external", "internal", "boundary", "internal", "external"],
+        "geographic_scope": ["inside", "inside", "outside", "inside", "unknown"],
+        "network_relation": ["external", "internal", "boundary", "internal", "external"],
     }
 )
 
@@ -47,15 +48,32 @@ def test_station_takes_name_and_position_from_its_parent_and_counts_platforms():
     assert st["n_stops"] == 2  # the two platforms, not the parent row
 
 
-def test_station_type_is_the_strongest_of_its_members():
-    types = dict(
-        zip(
-            build_stations(STOPS)["station_id"],
-            build_stations(STOPS)["station_type"],
-            strict=True,
-        )
+def test_station_dimensions_are_the_strongest_of_its_members():
+    stations = build_stations(STOPS)
+    found = {
+        r["station_id"]: (r["geographic_scope"], r["network_relation"], r["station_id_basis"])
+        for r in stations.iter_rows(named=True)
+    }
+    assert found == {
+        "8503000": ("inside", "internal", "didok"),
+        "8503001": ("inside", "internal", "didok"),
+        "LONER": ("unknown", "external", "stop_id"),
+    }
+
+
+def test_a_missing_parent_does_not_identify_a_station():
+    stops = STOPS.filter(pl.col("stop_id") == "LONER").with_columns(
+        pl.lit("GHOST").alias("parent_station")
     )
-    assert types == {"8503000": "internal", "8503001": "internal", "LONER": "external"}
+    out = assign_stations(stops)
+    assert (out["station_id"][0], out["station_id_basis"][0]) == ("LONER", "stop_id")
+
+
+def test_an_alias_keeps_the_identity_a_renumbered_station_had():
+    out = assign_stations(STOPS, {("didok", "8503001"): "8500000"})
+    row = out.filter(pl.col("stop_id") == "8503001").row(0, named=True)
+    assert (row["station_id"], row["source_station_id"]) == ("8500000", "8503001")
+    assert row["station_key"] == stable_key("station", "8500000")
 
 
 def test_assign_stations_is_idempotent():

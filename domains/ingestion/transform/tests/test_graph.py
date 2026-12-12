@@ -3,13 +3,14 @@ from __future__ import annotations
 import datetime as dt
 
 import polars as pl
+import pytest
 
 from ingestion.transform.graph import NODE_COLUMNS, build_transit_graph
 from ingestion.transform.ids import stable_key
 
 
 def _stops(rows: dict[str, tuple[str, float, float, str]]) -> pl.DataFrame:
-    """`rows`: stop_id -> (stop_name, stop_lat, stop_lon, stop_type). With no
+    """`rows`: stop_id -> (stop_name, stop_lat, stop_lon, network_relation). With no
     `didok`/`parent_station`, every stop is its own station (station_id = stop_id)."""
     return pl.DataFrame(
         {
@@ -17,9 +18,17 @@ def _stops(rows: dict[str, tuple[str, float, float, str]]) -> pl.DataFrame:
             "stop_name": [v[0] for v in rows.values()],
             "stop_lat": [v[1] for v in rows.values()],
             "stop_lon": [v[2] for v in rows.values()],
-            "stop_type": [v[3] for v in rows.values()],
+            **_dimensions([v[3] for v in rows.values()]),
         }
     )
+
+
+def _dimensions(relations: list[str]) -> dict[str, list[str]]:
+    """Both classification columns for stops described by their network relation."""
+    return {
+        "geographic_scope": ["inside" if r == "internal" else "outside" for r in relations],
+        "network_relation": relations,
+    }
 
 
 def _tables(trips: pl.DataFrame, stop_times: pl.DataFrame, **extra: pl.DataFrame):
@@ -132,7 +141,7 @@ def test_node_attributes_come_from_the_station():
         47.378,
         8.540,
     )
-    assert row["station_type"] == "internal"
+    assert row["network_relation"] == "internal"
     assert row["station_key"] == stable_key("station", "A")
     assert tuple(nodes.columns) == NODE_COLUMNS
 
@@ -154,7 +163,7 @@ def test_platforms_collapse_into_one_station_and_platform_hops_are_not_edges():
             "stop_lat": [47.0, 47.0, 47.1],
             "stop_lon": [8.0, 8.0, 8.1],
             "didok": ["8500001", "8500001", "8500002"],
-            "stop_type": ["internal", "internal", "internal"],
+            **_dimensions(["internal"] * 3),
         }
     )
     trips = pl.DataFrame({"trip_id": ["T1"], "route_id": ["R1"]})
@@ -267,7 +276,7 @@ def test_weights_are_average_trips_per_weekday_and_time_band():
     w = graph.edge_weights
     monday_peak = w.filter((pl.col("dow") == 1) & (pl.col("band") == "am_peak")).row(0, named=True)
     assert monday_peak["trips_per_day"] == 2.0
-    assert monday_peak["headway_min"] == 90.0  # 180-minute band / 2 trips
+    assert monday_peak["implied_average_headway_min"] == 90.0  # 180-minute band / 2 trips
     monday_evening = w.filter((pl.col("dow") == 1) & (pl.col("band") == "evening")).row(
         0, named=True
     )
@@ -302,7 +311,7 @@ def test_transfer_edges_link_different_stations_only():
             "stop_lat": [47.0, 47.0, 47.001],
             "stop_lon": [8.0, 8.0, 8.0],
             "didok": ["1", "1", "2"],
-            "stop_type": ["internal"] * 3,
+            **_dimensions(["internal"] * 3),
         }
     )
     trips = pl.DataFrame({"trip_id": ["T1"], "route_id": ["R1"]})
@@ -367,3 +376,35 @@ def test_bucketed_edges_match_a_single_pass_reference():
     assert edges.height > 0
     got = edges.select("source_station_id", "target_station_id", "route_count", "trip_count")
     assert got.sort(["source_station_id", "target_station_id"]).equals(reference)
+
+
+@pytest.mark.parametrize("bad_sequence", ["x", "", None])
+def test_unusable_stop_sequence_never_joins_the_neighbouring_stops(bad_sequence):
+    stops, trips, st = _simple(["A", "B", "C"], ["internal"] * 3)
+    st = st.with_columns(pl.Series("stop_sequence", ["1", bad_sequence, "3"], dtype=pl.String))
+
+    graph = build_transit_graph(_tables(trips, st), stops)
+
+    assert graph.edges.is_empty()
+    assert graph.diagnostics["broken_sequence_trips"] == 1
+
+
+def test_one_sequence_number_naming_two_stops_breaks_the_trip():
+    stops, trips, st = _simple(["A", "B", "C"], ["internal"] * 3)
+    st = st.with_columns(pl.Series("stop_sequence", [1, 2, 2]))
+
+    graph = build_transit_graph(_tables(trips, st), stops)
+
+    assert graph.edges.is_empty()
+    assert graph.diagnostics["broken_sequence_trips"] == 1
+
+
+def test_a_repeated_identical_row_is_deduplicated_not_broken():
+    stops, trips, st = _simple(["A", "B"], ["internal"] * 2)
+    st = pl.concat([st, st.head(1)])
+
+    graph = build_transit_graph(_tables(trips, st), stops)
+
+    assert _pairs(graph.edges) == {("A", "B")}
+    assert graph.diagnostics["duplicate_stop_time_rows"] == 1
+    assert graph.diagnostics["broken_sequence_trips"] == 0

@@ -2,8 +2,8 @@
 
 The model, at **station** grain (platforms rolled up via `stations.py`):
 
-* **Nodes** — one per non-`external` station (`internal` = inside the region
-  boundary, `boundary` = touched by a trip that also touches the region).
+* **Nodes** — one per station that is inside the region (`geographic_scope`) or
+  that a regional trip calls at (`network_relation` other than `external`).
 * **Edges** — one directed edge per `(source_station, target_station, mode)`,
   derived from consecutive `stop_sequence` pairs of every trip in the feed.
   Trip order is authoritative; nothing is inferred from geometry. A hop whose
@@ -13,7 +13,9 @@ The model, at **station** grain (platforms rolled up via `stations.py`):
   `stop_times`.
 * **Edge weights** — `edge_weights`: average trips per day for each
   `(edge, weekday, time band)` over the feed's service calendar
-  (`service_calendar.py`), plus the implied headway. Edges themselves carry
+  (`service_calendar.py`), plus `implied_average_headway_min`
+  (band length over trips per day: service intensity, not departure intervals).
+  Edges themselves carry
   feed-wide counts, mean scheduled runtime and great-circle distance.
 * **Transfers** — `transfer_edges`: walking links between *different* stations
   from the feed's `transfers` table, with their minimum transfer time.
@@ -24,9 +26,11 @@ rows all land in one bucket, so consecutive-stop pairing is exact). Sorting the
 whole ~50M-row nationwide `stop_times` at once needs ~7-8 GB; per bucket the
 peak stays inside ~3 GB, at the cost of re-scanning the Parquet once per bucket.
 
-Tolerance: duplicate `(trip_id, stop_sequence)` rows are de-duplicated,
-negative runtimes are nulled, and every such correction is counted in
-`TransitGraph.diagnostics` rather than failing the run.
+Tolerance: a trip whose stop order can't be trusted (an unusable
+`stop_sequence`, or one sequence number naming two different stops) contributes
+no edges, because pairing its remaining rows would invent links. Repeated rows
+for the same stop are de-duplicated and negative runtimes are nulled. All of
+these are counted in `TransitGraph.diagnostics` rather than failing the run.
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ from .analytics import compute_analytics
 from .contract import typed
 from .ids import with_stable_key
 from .modes import mode_family
+from .reliability import broken_trips
 from .service_calendar import weekday_date_counts
 from .stations import assign_stations, build_stations
 from .tables import Tables
@@ -63,7 +68,9 @@ NODE_COLUMNS = (
     "station_name",
     "station_lat",
     "station_lon",
-    "station_type",
+    "geographic_scope",
+    "network_relation",
+    "station_id_basis",
     "n_stops",
 )
 _EARTH_RADIUS_M = 6_371_008.8
@@ -122,7 +129,9 @@ def _scan_bucket(
 
 
 def _typed_stop_times(raw_rows: pl.DataFrame) -> pl.DataFrame:
-    """Types one bucket's raw rows and guarantees the columns the graph reads."""
+    """Types one bucket's raw rows and guarantees the columns the graph reads.
+    An unusable `stop_sequence` stays as a null row, so the caller can see which
+    trips have a hole in their stop order."""
     rows = typed("stop_times", raw_rows.lazy()).collect()
     missing = [
         pl.lit(None, dtype=pl.Int32).alias(c)
@@ -145,7 +154,7 @@ def _empty_weights() -> pl.DataFrame:
             "dow": pl.Int8,
             "band": pl.String,
             "trips_per_day": pl.Float64,
-            "headway_min": pl.Float64,
+            "implied_average_headway_min": pl.Float64,
         }
     )
 
@@ -193,11 +202,15 @@ def _build_edges_and_weights(
 
     for bucket in range(N_BUCKETS):
         rows = _typed_stop_times(_scan_bucket(stop_times_raw, bucket))
-        ordered = rows.sort(["trip_id", "stop_sequence"], maintain_order=True)
+        broken = broken_trips(rows)
+        diagnostics["broken_sequence_trips"] += broken.height
+        ordered = rows.join(broken, on="trip_id", how="anti").sort(
+            ["trip_id", "stop_sequence"], maintain_order=True
+        )
         deduped = ordered.unique(
             subset=["trip_id", "stop_sequence"], keep="first", maintain_order=True
         )
-        diagnostics["duplicate_stop_time_rows"] += rows.height - deduped.height
+        diagnostics["duplicate_stop_time_rows"] += ordered.height - deduped.height
 
         hops = (
             deduped.with_columns(
@@ -305,9 +318,9 @@ def _edge_weights(trip_weights: pl.DataFrame, service_days: pl.DataFrame | None)
             (
                 pl.col("band").replace_strict(BAND_MINUTES, return_dtype=pl.Int32)
                 / pl.col("trips_per_day")
-            ).alias("headway_min")
+            ).alias("implied_average_headway_min")
         )
-        .select("edge_key", "dow", "band", "trips_per_day", "headway_min")
+        .select("edge_key", "dow", "band", "trips_per_day", "implied_average_headway_min")
         .sort("edge_key", "dow", "band")
         .collect(engine="streaming")
     )
@@ -403,14 +416,16 @@ def build_transit_graph(
 ) -> TransitGraph:
     """`tables` is the full Bronze snapshot (lazy, as loaded by
     `pipeline._load_tables`, or eager frames in tests); `stops` is the
-    snapshot's `stop_type`-classified Silver `stops`; `service_days` is the
+    snapshot's classified Silver `stops`; `service_days` is the
     expanded service calendar (`service_calendar.py`), or `None` if the feed has
     no calendar — edges are still built, just without per-day weights."""
     lazy = {name: t.lazy() for name, t in tables.items()}
     stops = assign_stations(stops)
     stations = build_stations(stops)
 
-    nodes = stations.filter(pl.col("station_type") != "external").select(list(NODE_COLUMNS))
+    nodes = stations.filter(
+        (pl.col("geographic_scope") == "inside") | (pl.col("network_relation") != "external")
+    ).select(list(NODE_COLUMNS))
     stop_station = stops.select("stop_id", "station_id").join(
         nodes.select("station_id"), on="station_id", how="semi"
     )
@@ -420,6 +435,7 @@ def build_transit_graph(
         "intra_station_hops": 0,
         "duplicate_stop_time_rows": 0,
         "negative_runtime_hops": 0,
+        "broken_sequence_trips": 0,
     }
     edges, trip_weights = _build_edges_and_weights(lazy, stop_station, diagnostics)
     weights = _edge_weights(trip_weights, service_days)

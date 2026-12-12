@@ -208,6 +208,44 @@ def validate_traversal(adj: list[list[int]], samples: int = 300) -> dict[str, in
     }
 
 
+def articulation_points(links: list[tuple[str, str]]) -> set[str]:
+    """Stations whose removal disconnects the undirected network (Tarjan,
+    iterative)."""
+    adj: dict[str, set[str]] = {}
+    for a, b in links:
+        if a != b:
+            adj.setdefault(a, set()).add(b)
+            adj.setdefault(b, set()).add(a)
+    found: dict[str, int] = {}
+    low: dict[str, int] = {}
+    cut: set[str] = set()
+    for root in sorted(adj):
+        if root in found:
+            continue
+        found[root] = low[root] = len(found)
+        root_children = 0
+        stack = [(root, "", iter(sorted(adj[root])))]
+        while stack:
+            v, parent, neighbours = stack[-1]
+            for w in neighbours:
+                if w not in found:
+                    found[w] = low[w] = len(found)
+                    root_children += v == root
+                    stack.append((w, v, iter(sorted(adj[w]))))
+                    break
+                if w != parent:
+                    low[v] = min(low[v], found[w])
+            else:
+                stack.pop()
+                if parent:
+                    low[parent] = min(low[parent], low[v])
+                    if parent != root and low[v] >= found[parent]:
+                        cut.add(parent)
+        if root_children > 1:
+            cut.add(root)
+    return cut
+
+
 def compute_analytics(
     nodes: pl.DataFrame, edges: pl.DataFrame, transfers: pl.DataFrame | None = None
 ) -> tuple[pl.DataFrame, pl.DataFrame, dict[str, int]]:

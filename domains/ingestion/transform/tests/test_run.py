@@ -33,7 +33,7 @@ def test_run_replay_processes_every_snapshot_independently(
     write_snapshot(bronze_root, "gtfs_fp2026_20260729", good_tables)
     bad_tables = dict(good_tables)
     bad_trips = bad_tables["trips"].clone()
-    bad_trips[0, "route_id"] = "R_DOES_NOT_EXIST"
+    bad_trips[1, "trip_id"] = bad_trips[0, "trip_id"]
     bad_tables["trips"] = bad_trips
     write_snapshot(bronze_root, "gtfs_fp2026_20260805", bad_tables)
     (bronze_root / "latest").symlink_to("gtfs_fp2026_20260805")

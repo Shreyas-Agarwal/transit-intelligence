@@ -5,26 +5,19 @@ internal/crossing classification; the only difference is where the tables
 come from: already-loaded Bronze Parquet DataFrames instead of `pl.scan_csv`
 against a fixed `GTFS_DIR`.
 
-Unlike trips/routes, `stops` is a fact table — every bronze row is kept.
-Rather than filtering it down to "the Zurich stops", each stop is classified
-via a `stop_type` column:
+Unlike trips/routes, `stops` is a fact table — every bronze row is kept, and
+classified on two independent dimensions (ADR 0016 section 5):
 
-* `internal`  — inside the region's boundary (today: a latitude/longitude
-  bounding box, `ZurichConfig`; ADR 0015 — a coordinate test replaced the
-  earlier `stop_name` prefix, which both missed unnamed-prefix stops and counted
-  the airport only by accident of its name).
-* `boundary`  — outside the region, but touched by a trip that also touches
-  an internal stop. This is where the region's network meets the rest of the
-  feed (today: Zurich trips that continue on to Winterthur or Baden).
-* `external`  — everything else: no relationship to the region's network at
-  all.
+* `geographic_scope` — from coordinates only: `inside` the region's boundary
+  (today a latitude/longitude box, `ZurichConfig`), `outside` it, or `unknown`
+  when the stop has no usable location.
+* `network_relation` — from trips only. A *regional trip* calls at an inside
+  stop. `internal` is an inside stop such a trip calls at, `boundary` any other
+  stop it calls at (Zurich trips continuing to Winterthur or Baden), `external`
+  a stop no regional trip calls at.
 
-This relationship (internal / touches-a-touching-trip / unrelated) is scope-
-agnostic — expanding from Zurich to all of Switzerland only changes what
-`internal` means (e.g. a larger box, or a polygon test, instead of this one);
-`boundary` and `external` fall out of the same trip-adjacency logic
-unchanged, now classifying e.g. neighbouring-country stops instead of
-neighbouring-canton ones.
+Expanding from Zurich to all of Switzerland only changes what `inside` means;
+`network_relation` follows from the same trip adjacency unchanged.
 
 Kept lazy through the joins (`.lazy()` / `.collect(engine="streaming")` per step) per ADR 0011's
 own processing guidance — predicate/projection pushdown and semi joins matter
@@ -38,6 +31,7 @@ from dataclasses import dataclass
 import polars as pl
 
 from .contract import apply_contract, typed
+from .identity import StationAliases
 from .ids import with_stable_key
 from .modes import mode_family
 from .service_calendar import build_service_days
@@ -67,7 +61,13 @@ class ZurichConfig:
 
 
 class ZurichSubsetBuilder:
-    def __init__(self, tables: Tables, config: ZurichConfig | None = None) -> None:
+    def __init__(
+        self,
+        tables: Tables,
+        config: ZurichConfig | None = None,
+        aliases: StationAliases | None = None,
+    ) -> None:
+        self.aliases = aliases
         # Typed (ADR 0015) and lazy, so the ~50M-row `stop_times` is streamed
         # rather than held in memory.
         raw = as_lazy(tables)
@@ -91,52 +91,47 @@ class ZurichSubsetBuilder:
             .collect(engine="streaming")
         )
 
-    def build_boundary_stop_ids(
-        self, internal_stop_ids: pl.DataFrame, touching_trip_ids: pl.DataFrame
-    ) -> pl.DataFrame:
-        """`stop_id`s that are not internal but are visited by a trip that
-        also visits an internal stop — i.e. where the region's network meets
-        the rest of the feed."""
-        return (
-            self.tables["stop_times"]
-            .lazy()
-            .join(touching_trip_ids.lazy(), on="trip_id", how="semi")
-            .join(internal_stop_ids.lazy(), on="stop_id", how="anti")
-            .select("stop_id")
-            .unique()
-            .collect(engine="streaming")
-        )
-
     def build_stops(
-        self, internal_stop_ids: pl.DataFrame, boundary_stop_ids: pl.DataFrame
+        self, inside_stop_ids: pl.DataFrame, served_stop_ids: pl.DataFrame
     ) -> pl.DataFrame:
-        """Every bronze stop, tagged with `stop_type` — `internal`,
-        `boundary`, or `external`. No rows are dropped."""
-        stop_type_lookup = pl.concat(
-            [
-                internal_stop_ids.select("stop_id").with_columns(
-                    pl.lit("internal").alias("stop_type")
-                ),
-                boundary_stop_ids.select("stop_id").with_columns(
-                    pl.lit("boundary").alias("stop_type")
-                ),
-            ]
-        )
-        stops = (
-            self.tables["stops"]
-            .join(stop_type_lookup.lazy(), on="stop_id", how="left")
-            .with_columns(pl.col("stop_type").fill_null("external"))
-            .collect(engine="streaming")
-        )
-        return assign_stations(stops)
+        """Every bronze stop with `geographic_scope` and `network_relation`.
+        `served_stop_ids` are the stops regional trips call at. No rows are
+        dropped."""
+        source = self.tables["stops"]
+        if "location_state" not in source.collect_schema().names():
+            source = source.with_columns(
+                pl.when(pl.col("stop_lat").is_null() | pl.col("stop_lon").is_null())
+                .then(pl.lit("missing"))
+                .otherwise(pl.lit("ok"))
+                .alias("location_state")
+            )
+        inside = pl.col("stop_id").is_in(inside_stop_ids["stop_id"].implode())
+        served = pl.col("stop_id").is_in(served_stop_ids["stop_id"].implode())
+        stops = source.with_columns(
+            pl.when(inside)
+            .then(pl.lit("inside"))
+            .when(pl.col("location_state") == "ok")
+            .then(pl.lit("outside"))
+            .otherwise(pl.lit("unknown"))
+            .alias("geographic_scope"),
+            pl.when(served & inside)
+            .then(pl.lit("internal"))
+            .when(served)
+            .then(pl.lit("boundary"))
+            .otherwise(pl.lit("external"))
+            .alias("network_relation"),
+        ).collect(engine="streaming")
+        return assign_stations(stops, self.aliases)
 
     def build_internal_stops(self, stops: pl.DataFrame) -> pl.DataFrame:
-        """The `internal`-only slice of `stops` — the operational-scope
+        """The inside-the-region slice of `stops` — the operational-scope
         subset (ADR 0011's original "Zurich stops") that `trip_ids`,
         `internal_trips`, etc. are actually derived from. Kept as its own
         artifact so consumers that want "just the region's stops" don't have
         to re-filter the fact table themselves."""
-        return stops.filter(pl.col("stop_type") == "internal").drop("stop_type")
+        return stops.filter(pl.col("geographic_scope") == "inside").drop(
+            "geographic_scope", "network_relation"
+        )
 
     def build_trip_ids(self, stop_ids: pl.DataFrame) -> pl.DataFrame:
         return (
@@ -338,7 +333,7 @@ class ZurichSubset:
     this snapshot.
 
     `stops` is the one exception to "subset": it's every bronze stop, tagged
-    with `stop_type` (`internal`/`boundary`/`external`), not filtered down.
+    with `geographic_scope` and `network_relation`, not filtered down.
     `internal_stops` is the actual operational-scope subset — what `trips`,
     `routes`, `stop_times`, etc. are all derived from — kept as its own
     artifact rather than folded into `stops`.
@@ -372,8 +367,12 @@ class ZurichSubset:
         return {name: df for name, df in vars(self).items() if df is not None}
 
 
-def build_zurich_subset(tables: Tables, config: ZurichConfig | None = None) -> ZurichSubset:
-    builder = ZurichSubsetBuilder(tables, config)
+def build_zurich_subset(
+    tables: Tables,
+    config: ZurichConfig | None = None,
+    aliases: StationAliases | None = None,
+) -> ZurichSubset:
+    builder = ZurichSubsetBuilder(tables, config, aliases)
 
     internal_stop_ids = builder.build_internal_stop_ids()
     trip_ids = builder.build_trip_ids(internal_stop_ids)
@@ -385,11 +384,9 @@ def build_zurich_subset(tables: Tables, config: ZurichConfig | None = None) -> Z
         routes, internal_trips, crossing_trips
     )
 
-    boundary_stop_ids = builder.build_boundary_stop_ids(internal_stop_ids, trip_ids)
-    stops = builder.build_stops(internal_stop_ids, boundary_stop_ids)
-    internal_stops = builder.build_internal_stops(stops)
-
     stop_times = builder.build_stop_times(trip_ids)
+    stops = builder.build_stops(internal_stop_ids, stop_times.select("stop_id").unique())
+    internal_stops = builder.build_internal_stops(stops)
     # Derived from the already-subset `stop_times`, not the nationwide table.
     internal_stop_times = builder.build_stop_times(internal_trips, source=stop_times)
     crossing_stop_times = builder.build_stop_times(crossing_trips, source=stop_times)
