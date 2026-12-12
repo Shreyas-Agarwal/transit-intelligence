@@ -17,6 +17,7 @@ The model, at **station** grain (platforms rolled up via `stations.py`):
   (band length over trips per day: service intensity, not departure intervals).
   Edges themselves carry
   feed-wide counts, mean scheduled runtime and great-circle distance.
+* **Geometry** — `edge_geometry`: a line per edge (`geometry.py`, ADR 0017).
 * **Transfers** — `transfer_edges`: walking links between *different* stations
   from the feed's `transfers` table, with their minimum transfer time.
 * **Analytics** — `node_metrics` and `busiest_corridors` (`analytics.py`).
@@ -35,13 +36,13 @@ these are counted in `TransitGraph.diagnostics` rather than failing the run.
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 
 import polars as pl
 
 from .analytics import compute_analytics
 from .contract import typed
+from .geometry import build_edge_geometry, haversine_m
 from .ids import with_stable_key
 from .modes import mode_family
 from .reliability import broken_trips
@@ -73,13 +74,13 @@ NODE_COLUMNS = (
     "station_id_basis",
     "n_stops",
 )
-_EARTH_RADIUS_M = 6_371_008.8
 
 
 @dataclass
 class TransitGraph:
     nodes: pl.DataFrame
     edges: pl.DataFrame
+    edge_geometry: pl.DataFrame
     edge_weights: pl.DataFrame
     transfer_edges: pl.DataFrame
     node_metrics: pl.DataFrame
@@ -90,6 +91,7 @@ class TransitGraph:
         return {
             "nodes": self.nodes,
             "edges": self.edges,
+            "edge_geometry": self.edge_geometry,
             "edge_weights": self.edge_weights,
             "transfer_edges": self.transfer_edges,
             "node_metrics": self.node_metrics,
@@ -103,14 +105,6 @@ def _band(departure_secs: pl.Expr) -> pl.Expr:
     for name, _start, end in BANDS[:-1]:
         expr = expr.when(hour < end).then(pl.lit(name))
     return expr.otherwise(pl.lit(BANDS[-1][0]))
-
-
-def _haversine_m(lat1: pl.Expr, lon1: pl.Expr, lat2: pl.Expr, lon2: pl.Expr) -> pl.Expr:
-    rad = math.pi / 180.0
-    dphi = (lat2 - lat1) * rad
-    dlam = (lon2 - lon1) * rad
-    a = (dphi / 2).sin() ** 2 + (lat1 * rad).cos() * (lat2 * rad).cos() * (dlam / 2).sin() ** 2
-    return 2 * _EARTH_RADIUS_M * a.sqrt().arcsin()
 
 
 def _ensure(lf: pl.LazyFrame, columns: dict[str, pl.DataType]) -> pl.LazyFrame:
@@ -400,7 +394,7 @@ def _transfer_edges(
             on="target_station_id",
         )
         .with_columns(
-            _haversine_m(pl.col("_lat1"), pl.col("_lon1"), pl.col("_lat2"), pl.col("_lon2")).alias(
+            haversine_m(pl.col("_lat1"), pl.col("_lon1"), pl.col("_lat2"), pl.col("_lon2")).alias(
                 "distance_m"
             )
         )
@@ -468,7 +462,7 @@ def build_transit_graph(
             on="target_station_id",
         )
         .with_columns(
-            _haversine_m(pl.col("_lat1"), pl.col("_lon1"), pl.col("_lat2"), pl.col("_lon2")).alias(
+            haversine_m(pl.col("_lat1"), pl.col("_lon1"), pl.col("_lat2"), pl.col("_lon2")).alias(
                 "distance_m"
             )
         )
@@ -495,12 +489,15 @@ def build_transit_graph(
         stop_station,
         nodes,
     )
+    edge_geometry, geometry_info = build_edge_geometry(nodes, edges)
+    diagnostics |= geometry_info
     node_metrics, corridors, info = compute_analytics(nodes, edges, transfer_edges)
     diagnostics |= info
     diagnostics["nodes"] = nodes.height
     return TransitGraph(
         nodes=nodes,
         edges=edges,
+        edge_geometry=edge_geometry,
         edge_weights=weights,
         transfer_edges=transfer_edges,
         node_metrics=node_metrics,

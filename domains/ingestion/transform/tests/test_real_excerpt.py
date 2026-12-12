@@ -83,6 +83,19 @@ def test_pipeline_builds_the_network_from_real_data(silver_env):
     assert weights.height > 0 and weights["trips_per_day"].min() > 0  # pyright: ignore[reportOperatorIssue]
     assert set(weights["band"]) <= {"night", "am_peak", "midday", "pm_peak", "evening"}
 
+    # Every edge can be drawn, from its source station to its target station.
+    geometry = pl.read_parquet(graph / "edge_geometry.parquet")
+    assert geometry["edge_key"].to_list() == edges["edge_key"].to_list()
+    position = {
+        r["station_id"]: [r["station_lon"], r["station_lat"]] for r in nodes.iter_rows(named=True)
+    }
+    for edge, line in zip(edges.iter_rows(named=True), geometry["coordinates"], strict=True):
+        assert line.to_list() == [
+            position[edge["source_station_id"]],
+            position[edge["target_station_id"]],
+        ]
+    assert geometry["length_m"].to_list() == pytest.approx(edges["distance_m"].to_list())
+
     meta = json.loads((graph / "contract.json").read_text())
     assert meta["contract_version"] == "3"
     assert meta["snapshot_version"] == "gtfs_fp2026_20261210"

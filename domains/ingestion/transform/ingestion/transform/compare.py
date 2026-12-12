@@ -34,7 +34,7 @@ from pathlib import Path
 
 import polars as pl
 
-from .graph import _haversine_m
+from .geometry import haversine_m
 from .silver_paths import SilverLayout, compare_root, graph_root
 
 MOVED_METRES = 50.0
@@ -57,7 +57,7 @@ def _read(directory: Path, name: str) -> pl.DataFrame:
 
 def _stations(old: pl.DataFrame, new: pl.DataFrame) -> tuple[pl.DataFrame, dict[str, int]]:
     joined = old.join(new, on="station_id", how="full", suffix="_new", coalesce=True)
-    moved = _haversine_m(
+    moved = haversine_m(
         pl.col("station_lat"),
         pl.col("station_lon"),
         pl.col("station_lat_new"),
