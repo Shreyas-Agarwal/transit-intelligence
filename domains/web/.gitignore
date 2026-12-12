@@ -1,0 +1,5 @@
+node_modules/
+.svelte-kit/
+build/
+# Exported data: regenerate with ingestion.transform.export_web.
+static/data/
