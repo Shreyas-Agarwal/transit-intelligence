@@ -37,6 +37,15 @@ dir = "domains/ingestion/transform"
 usage = "arg \"mode\" default=\"latest\""
 run = "uv run python -m ingestion.transform \"${usage_mode}\""
 
+[tasks.dev]
+description = "Run the site and its API together: http://localhost:5173 (Ctrl-C stops both)"
+depends = ["api:dev", "web:dev"]
+
+[tasks."api:dev"]
+description = "Run the API on http://127.0.0.1:8000, reloading on changes (domains/api/README.md)"
+dir = "domains/api"
+run = "make dev"
+
 [tasks."web:dev"]
 description = "Run the web app's dev server on http://localhost:5173 (domains/web/README.md)"
 dir = "domains/web"
