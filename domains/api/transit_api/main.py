@@ -13,9 +13,11 @@ from pydantic import BaseModel
 from . import silver
 from .compare import LineChange, Status, compare_days
 from .silver import Run, Timetable
+from .vehicles import calendar_day
 
 app = FastAPI(title="Transit Intelligence API")
-app.add_middleware(GZipMiddleware, minimum_size=1024)
+# The default level, 9, costs a second on a full day of vehicles for little gain.
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
 
 class TimetableInfo(BaseModel):
@@ -156,4 +158,80 @@ def compare(
         new=Side(date=new, timetable=b.version, trips=sum(x.new.trips for x in lines)),
         stations=[Stop(name=known[s].name, lon=known[s].lon, lat=known[s].lat) for s in ordered],
         lines=lines,
+    )
+
+
+class VehicleLine(BaseModel):
+    mode: str
+    line: str
+    operator: str | None
+
+
+class VehicleTrip(BaseModel):
+    # Indexes `Day.lines`.
+    line: int
+    headsign: str
+    # Indexes `Day.stations`; the three lists run in parallel.
+    stops: list[int]
+    # Seconds from midnight of `Day.date`; negative for a trip that began the day before.
+    arrivals: list[int]
+    departures: list[int]
+
+
+class Day(BaseModel):
+    date: dt.date
+    timetable: str
+    stations: list[Stop]
+    lines: list[VehicleLine]
+    trips: list[VehicleTrip]
+
+
+@app.get("/api/vehicles")
+def vehicles(date: dt.date, timetable: str | None = None) -> Day:
+    """Everything that moves on a calendar day, for the client to animate."""
+    available = silver.timetables()
+    if not available:
+        raise HTTPException(503, "No Silver timetables found; run the transform first")
+    chosen = _pick(available, timetable, date)
+    trips = calendar_day(
+        silver.day_trips(chosen, date),
+        silver.day_trips(chosen, date - dt.timedelta(days=1)),
+    )
+    ids = {station for trip in trips for station in trip.stations}
+    known = silver.stations(chosen, ids)
+    # A station without coordinates cannot be drawn.
+    ordered = sorted(s for s, v in known.items() if v.lon is not None and v.lat is not None)
+    index = {station: i for i, station in enumerate(ordered)}
+    keys = sorted({trip.line for trip in trips})
+    line_index = {key: i for i, key in enumerate(keys)}
+    operators = silver.operators(chosen)
+
+    drawn = []
+    for trip in trips:
+        calls = [
+            (index[s], a, d)
+            for s, a, d in zip(trip.stations, trip.arrivals, trip.departures, strict=True)
+            if s in index
+        ]
+        if len(calls) < 2:
+            continue
+        stops, arrivals, departures = (list(column) for column in zip(*calls, strict=True))
+        drawn.append(
+            VehicleTrip(
+                line=line_index[trip.line],
+                headsign=trip.headsign,
+                stops=stops,
+                arrivals=arrivals,
+                departures=departures,
+            )
+        )
+    return Day(
+        date=date,
+        timetable=chosen.version,
+        stations=[Stop(name=known[s].name, lon=known[s].lon, lat=known[s].lat) for s in ordered],
+        lines=[
+            VehicleLine(mode=mode, line=line, operator=operators.get(agency))
+            for mode, line, agency in keys
+        ],
+        trips=drawn,
     )

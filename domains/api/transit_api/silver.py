@@ -48,6 +48,17 @@ class Run:
 
 
 @dataclass(frozen=True)
+class Trip:
+    """One trip with its times at every call, in seconds from the service-day start."""
+
+    line: LineKey
+    headsign: str
+    stations: tuple[str, ...]
+    arrivals: tuple[int, ...]
+    departures: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class Station:
     name: str
     lon: float | None
@@ -82,9 +93,8 @@ def _coverage(path: Path, stamp: int) -> tuple[dt.date, dt.date]:
     return bounds.item(0, "first"), bounds.item(0, "last")
 
 
-@lru_cache(maxsize=12)
-def day_runs(timetable: Timetable, date: dt.date) -> dict[LineKey, list[Run]]:
-    """The trips of every line that runs on `date`."""
+def _calls(timetable: Timetable, date: dt.date) -> pl.DataFrame:
+    """One row per trip running on `date`, with its calls in order."""
 
     def scan(name: str) -> pl.LazyFrame:
         return pl.scan_parquet(timetable.path / f"{name}.parquet")
@@ -100,7 +110,7 @@ def day_runs(timetable: Timetable, date: dt.date) -> dict[LineKey, list[Run]]:
         scan("trips")
         .join(services, on="service_id", how="semi")
         .join(routes, on="route_id")
-        .select("trip_id", "mode", "line", "agency_id")
+        .select("trip_id", "mode", "line", "agency_id", pl.col("trip_headsign").fill_null(""))
     )
     calls = (
         scan("stop_times")
@@ -109,14 +119,36 @@ def day_runs(timetable: Timetable, date: dt.date) -> dict[LineKey, list[Run]]:
         .filter(pl.col("station_id").is_not_null())
         .sort("trip_id", "stop_sequence")
         .group_by("trip_id", maintain_order=True)
-        .agg("station_id", pl.col("departure_secs").fill_null(-1))
+        .agg(
+            "station_id",
+            pl.coalesce("arrival_secs", "departure_secs").fill_null(-1).alias("arrivals"),
+            pl.coalesce("departure_secs", "arrival_secs").fill_null(-1).alias("departures"),
+        )
     )
+    return trips.join(calls, on="trip_id").collect()
+
+
+@lru_cache(maxsize=12)
+def day_runs(timetable: Timetable, date: dt.date) -> dict[LineKey, list[Run]]:
+    """The trips of every line that runs on `date`."""
     runs: dict[LineKey, list[Run]] = {}
-    for _, mode, line, agency, stations, departures in (
-        trips.join(calls, on="trip_id").collect().iter_rows()
-    ):
+    for _, mode, line, agency, _, stations, _, departures in _calls(timetable, date).iter_rows():
         runs.setdefault((mode, line, agency), []).append(Run(tuple(stations), tuple(departures)))
     return runs
+
+
+@lru_cache(maxsize=4)
+def day_trips(timetable: Timetable, date: dt.date) -> list[Trip]:
+    """Every trip that runs on `date`, without any call that has no time."""
+    trips = []
+    for _, mode, line, agency, headsign, stations, arrivals, departures in _calls(
+        timetable, date
+    ).iter_rows():
+        timed = [c for c in zip(stations, arrivals, departures, strict=True) if c[1] >= 0]
+        if timed:
+            stations, arrivals, departures = zip(*timed, strict=True)
+            trips.append(Trip((mode, line, agency), headsign, stations, arrivals, departures))
+    return trips
 
 
 def stations(timetable: Timetable, ids: set[str]) -> dict[str, Station]:
