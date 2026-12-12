@@ -19,11 +19,18 @@ def main(argv: list[str] | None = None) -> int:
         default="latest",
         help="which snapshots to transform (default: latest)",
     )
+    parser.add_argument(
+        "--version",
+        action="append",
+        dest="versions",
+        metavar="VERSION",
+        help="transform exactly this Bronze snapshot (repeatable); overrides mode",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
-    results = run(mode=args.mode)
+    results = run(mode=args.mode, versions=args.versions)
     failed = [r for r in results if not r.validation.passed]
 
     print(f"Processed {len(results)} snapshot(s), {len(failed)} failed validation")

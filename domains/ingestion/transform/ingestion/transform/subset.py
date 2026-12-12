@@ -9,9 +9,10 @@ Unlike trips/routes, `stops` is a fact table — every bronze row is kept.
 Rather than filtering it down to "the Zurich stops", each stop is classified
 via a `stop_type` column:
 
-* `internal`  — matches the region's own membership test (today: stop_name
-  starts with "Zürich"; `ZurichConfig.stop_prefix` is what to swap out for a
-  different region).
+* `internal`  — inside the region's boundary (today: a latitude/longitude
+  bounding box, `ZurichConfig`; ADR 0015 — a coordinate test replaced the
+  earlier `stop_name` prefix, which both missed unnamed-prefix stops and counted
+  the airport only by accident of its name).
 * `boundary`  — outside the region, but touched by a trip that also touches
   an internal stop. This is where the region's network meets the rest of the
   feed (today: Zurich trips that continue on to Winterthur or Baden).
@@ -20,9 +21,9 @@ via a `stop_type` column:
 
 This relationship (internal / touches-a-touching-trip / unrelated) is scope-
 agnostic — expanding from Zurich to all of Switzerland only changes what
-`internal` means (e.g. a canton list or a country-boundary test instead of a
-name prefix); `boundary` and `external` fall out of the same trip-adjacency
-logic unchanged, now classifying e.g. neighbouring-country stops instead of
+`internal` means (e.g. a larger box, or a polygon test, instead of this one);
+`boundary` and `external` fall out of the same trip-adjacency logic
+unchanged, now classifying e.g. neighbouring-country stops instead of
 neighbouring-canton ones.
 
 Kept lazy through the joins (`.lazy()` / `.collect(engine="streaming")` per step) per ADR 0011's
@@ -36,26 +37,56 @@ from dataclasses import dataclass
 
 import polars as pl
 
+from .contract import apply_contract, typed
+from .ids import with_stable_key
+from .modes import mode_family
+from .service_calendar import build_service_days
+from .stations import assign_stations, build_stations
 from .tables import Tables, as_lazy
+
+SCAN_CHUNK_ROWS = 5_000_000
 
 
 @dataclass(frozen=True)
 class ZurichConfig:
-    stop_prefix: str = "Zürich"
+    """The region boundary: a lat/lon bounding box (WGS84).
+
+    The default covers the City of Zürich, the airport (Kloten) and the inner
+    agglomeration. A box is deliberately simple and dependency-free; it
+    includes some neighbouring-municipality stops (Dübendorf, Wallisellen,
+    Zollikon, ...) and cannot express the exact city limit. Swapping it for a
+    polygon (or the canton) only means changing `build_internal_stop_ids` —
+    `boundary` / `external` classification is derived from trip adjacency and
+    is unaffected. See ADR 0015 for the open decision on the real boundary.
+    """
+
+    min_lat: float = 47.32
+    max_lat: float = 47.46
+    min_lon: float = 8.44
+    max_lon: float = 8.63
 
 
 class ZurichSubsetBuilder:
     def __init__(self, tables: Tables, config: ZurichConfig | None = None) -> None:
-        # Lazy, so the ~50M-row `stop_times` is streamed rather than held in memory.
-        self.tables = as_lazy(tables)
+        # Typed (ADR 0015) and lazy, so the ~50M-row `stop_times` is streamed
+        # rather than held in memory.
+        raw = as_lazy(tables)
+        self.tables = apply_contract(raw)
+        # Heavy filters run on the untyped table and only the (small) result is
+        # typed: parsing times for all ~50M nationwide rows first costs >3 GB.
+        self._raw_stop_times = raw.get("stop_times")
         self.config = config or ZurichConfig()
 
     def build_internal_stop_ids(self) -> pl.DataFrame:
         """`stop_id`s of stops that are `internal` to the region — the
-        region's own membership test, today a `stop_name` prefix match."""
+        region's own membership test, today a coordinate bounding box."""
+        c = self.config
         return (
             self.tables["stops"]
-            .filter(pl.col("stop_name").str.starts_with(self.config.stop_prefix))
+            .filter(
+                pl.col("stop_lat").is_between(c.min_lat, c.max_lat)
+                & pl.col("stop_lon").is_between(c.min_lon, c.max_lon)
+            )
             .select("stop_id")
             .collect(engine="streaming")
         )
@@ -83,17 +114,21 @@ class ZurichSubsetBuilder:
         `boundary`, or `external`. No rows are dropped."""
         stop_type_lookup = pl.concat(
             [
-                internal_stop_ids.select("stop_id").with_columns(pl.lit("internal").alias("stop_type")),
-                boundary_stop_ids.select("stop_id").with_columns(pl.lit("boundary").alias("stop_type")),
+                internal_stop_ids.select("stop_id").with_columns(
+                    pl.lit("internal").alias("stop_type")
+                ),
+                boundary_stop_ids.select("stop_id").with_columns(
+                    pl.lit("boundary").alias("stop_type")
+                ),
             ]
         )
-        return (
+        stops = (
             self.tables["stops"]
-            .lazy()
             .join(stop_type_lookup.lazy(), on="stop_id", how="left")
             .with_columns(pl.col("stop_type").fill_null("external"))
             .collect(engine="streaming")
         )
+        return assign_stations(stops)
 
     def build_internal_stops(self, stops: pl.DataFrame) -> pl.DataFrame:
         """The `internal`-only slice of `stops` — the operational-scope
@@ -122,12 +157,21 @@ class ZurichSubsetBuilder:
         )
 
     def build_routes(self, trips: pl.DataFrame) -> pl.DataFrame:
-        return (
-            self.tables["routes"]
-            .lazy()
-            .join(trips.lazy().select("route_id").unique(), on="route_id", how="semi")
+        source = self.tables["routes"]
+        has_type = "route_type" in source.collect_schema().names()
+        routes = (
+            source.join(trips.lazy().select("route_id").unique(), on="route_id", how="semi")
+            .with_columns(
+                mode_family(pl.col("route_type") if has_type else pl.lit(None)).alias("mode")
+            )
             .collect(engine="streaming")
         )
+        # A "line" outlives a timetable year: route_ids embed the year
+        # (`...-j26-1` -> `...-j27-1`), but agency + public name + type don't.
+        line_cols = [
+            c for c in ("agency_id", "route_short_name", "route_type") if c in routes.columns
+        ]
+        return with_stable_key(routes, "line_key", "line", line_cols) if line_cols else routes
 
     def build_classified_trips(
         self, internal_stop_ids: pl.DataFrame, zurich_trips: pl.DataFrame
@@ -220,11 +264,29 @@ class ZurichSubsetBuilder:
         """`stop_times` rows of `trip_ids`. Pass `source` (an already-derived
         `stop_times` subset) to filter that instead of rescanning the full
         nationwide table."""
-        base = self.tables["stop_times"] if source is None else source.lazy()
-        return (
-            base
-            .join(trip_ids.lazy().select("trip_id").unique(), on="trip_id", how="semi")
+        wanted = trip_ids.lazy().select("trip_id").unique()
+        if source is not None:
+            return source.lazy().join(wanted, on="trip_id", how="semi").collect(engine="streaming")
+        assert self._raw_stop_times is not None
+        # Scan in slices and keep only the wanted rows of each: one 50M-row
+        # semi-join materialises far more than the ~4M rows it returns.
+        total = self._raw_stop_times.select(pl.len()).collect().item()
+        parts = [
+            self._raw_stop_times.slice(offset, SCAN_CHUNK_ROWS)
+            .join(wanted, on="trip_id", how="semi")
             .collect(engine="streaming")
+            for offset in range(0, total, SCAN_CHUNK_ROWS)
+        ]
+        rows = pl.concat(parts) if parts else self._raw_stop_times.head(0).collect()
+        return typed("stop_times", rows.lazy()).collect()
+
+    def build_service_days(self, trips: pl.DataFrame) -> pl.DataFrame | None:
+        if "service_id" not in trips.columns:
+            return None
+        return build_service_days(
+            self.tables.get("calendar"),
+            self.tables.get("calendar_dates"),
+            trips.select("service_id").unique(),
         )
 
     def build_calendar(self, trips: pl.DataFrame) -> pl.DataFrame | None:
@@ -283,6 +345,7 @@ class ZurichSubset:
     """
 
     stops: pl.DataFrame
+    stations: pl.DataFrame
     internal_stops: pl.DataFrame
     trip_ids: pl.DataFrame
     trips: pl.DataFrame
@@ -299,20 +362,17 @@ class ZurichSubset:
     calendar_dates: pl.DataFrame | None
     agencies: pl.DataFrame | None
     frequencies: pl.DataFrame | None
+    # `(service_id, date)` for every date a Zurich-touching service runs
+    # (calendar + calendar_dates exceptions expanded; `service_calendar.py`).
+    service_days: pl.DataFrame | None
 
     def artifacts(self) -> dict[str, pl.DataFrame]:
         """Name -> DataFrame for every artifact actually produced (skips the
         `None` optional ones)."""
-        return {
-            name: df
-            for name, df in vars(self).items()
-            if df is not None
-        }
+        return {name: df for name, df in vars(self).items() if df is not None}
 
 
-def build_zurich_subset(
-    tables: Tables, config: ZurichConfig | None = None
-) -> ZurichSubset:
+def build_zurich_subset(tables: Tables, config: ZurichConfig | None = None) -> ZurichSubset:
     builder = ZurichSubsetBuilder(tables, config)
 
     internal_stop_ids = builder.build_internal_stop_ids()
@@ -336,6 +396,7 @@ def build_zurich_subset(
 
     return ZurichSubset(
         stops=stops,
+        stations=build_stations(stops),
         internal_stops=internal_stops,
         trip_ids=trip_ids,
         trips=trips,
@@ -352,4 +413,5 @@ def build_zurich_subset(
         calendar_dates=builder.build_calendar_dates(trips),
         agencies=builder.build_agencies(routes),
         frequencies=builder.build_frequencies(trips),
+        service_days=builder.build_service_days(trips),
     )

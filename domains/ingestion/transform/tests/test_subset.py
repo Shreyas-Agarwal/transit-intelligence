@@ -9,6 +9,8 @@ STOPS = pl.DataFrame(
     {
         "stop_id": ["Z1", "Z2", "X1", "X2"],
         "stop_name": ["Zürich HB", "Zürich Oerlikon", "Bern", "Basel"],
+        "stop_lat": [47.378, 47.411, 46.949, 47.547],
+        "stop_lon": [8.540, 8.544, 7.439, 7.590],
     }
 )
 ROUTES = pl.DataFrame({"route_id": ["R1", "R2"], "agency_id": ["A1", "A1"]})
@@ -55,7 +57,7 @@ def test_stops_keeps_every_row_and_classifies_stop_type():
     }
 
 
-def test_internal_stops_matches_the_old_zurich_prefix_filter():
+def test_internal_stops_are_those_inside_the_boundary():
     subset = build_zurich_subset(_tables())
     assert sorted(subset.internal_stops["stop_id"]) == ["Z1", "Z2"]
     assert "stop_type" not in subset.internal_stops.columns

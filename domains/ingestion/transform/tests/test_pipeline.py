@@ -89,7 +89,10 @@ def test_valid_snapshot_writes_graph_artifacts_for_the_same_version(
     assert (graph_root / "latest").resolve() == graph_root / "gtfs_fp2026_20260805"
 
     nodes = pl.read_parquet(graph_path / "nodes.parquet")
-    assert "external" not in nodes["stop_type"].to_list()
+    assert "external" not in nodes["station_type"].to_list()
+    for artifact in ("edge_weights", "transfer_edges", "node_metrics", "busiest_corridors"):
+        assert (graph_path / f"{artifact}.parquet").exists()
+    assert (graph_path / "contract.json").exists()
 
 
 def test_failed_graph_construction_does_not_touch_static_output_or_advance_latest(
@@ -104,7 +107,7 @@ def test_failed_graph_construction_does_not_touch_static_output_or_advance_lates
     assert (graph_root / "latest").resolve() == graph_root / "gtfs_fp2026_20260729"
 
     # The next version's graph construction blows up mid-write.
-    def _boom(tables, stops):
+    def _boom(*args, **kwargs):
         raise RuntimeError("boom")
 
     # pipeline.py imports the name directly (`from .graph import

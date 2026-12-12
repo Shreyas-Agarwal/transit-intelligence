@@ -41,6 +41,16 @@ def graph_root() -> Path:
     return repo_root / "data" / "silver" / "graph"
 
 
+def compare_root() -> Path:
+    """`<repo_root>/data/silver/compare` by default, overridable with
+    `GTFS_S_SILVER_COMPARE_DIR` — where timetable comparisons are written."""
+    compare_dir = os.environ.get("GTFS_S_SILVER_COMPARE_DIR")
+    if compare_dir:
+        return Path(compare_dir)
+    repo_root = Path(__file__).resolve().parents[5]
+    return repo_root / "data" / "silver" / "compare"
+
+
 class SilverLayout:
     def __init__(self, root: Path | None = None) -> None:
         self.root = root or silver_root()
