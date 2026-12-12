@@ -12,7 +12,9 @@ Two kinds of identifier, deliberately kept apart:
   and signed-Int64-safe in Parquet.
 
 The hash is a fixed, documented algorithm (BLAKE2b, 8-byte digest, masked to 53
-bits, over `kind` + the unit-separated natural-key parts) — **not** Polars'
+bits) over `kind` and the natural-key parts, each written as a null marker, or a
+presence marker, its byte length and its bytes, so no two part lists encode
+alike — **not** Polars'
 `hash()`, which is explicitly not stable across Polars versions. The same
 natural key therefore always produces the same derived key, across snapshots,
 machines and library upgrades. Every derivation checks for collisions and
@@ -38,11 +40,16 @@ def stable_key(kind: str, *parts: str | int | None) -> int:
     `kind` namespaces the hash so a stop and a station sharing a string never
     share a key."""
     h = hashlib.blake2b(digest_size=8)
-    h.update(kind.encode())
-    for part in parts:
-        h.update(b"\x1f")
-        h.update(b"" if part is None else str(part).encode())
+    for part in (kind, *parts):
+        h.update(_encode(part))
     return int.from_bytes(h.digest(), "big") & _MASK_53
+
+
+def _encode(part: str | int | None) -> bytes:
+    if part is None:
+        return b"\x00"
+    raw = str(part).encode()
+    return b"\x01" + len(raw).to_bytes(4, "big") + raw
 
 
 def with_stable_key(df: pl.DataFrame, name: str, kind: str, cols: Sequence[str]) -> pl.DataFrame:
