@@ -24,9 +24,11 @@ rows all land in one bucket, so consecutive-stop pairing is exact). Sorting the
 whole ~50M-row nationwide `stop_times` at once needs ~7-8 GB; per bucket the
 peak stays inside ~3 GB, at the cost of re-scanning the Parquet once per bucket.
 
-Tolerance: duplicate `(trip_id, stop_sequence)` rows are de-duplicated,
-negative runtimes are nulled, and every such correction is counted in
-`TransitGraph.diagnostics` rather than failing the run.
+Tolerance: a trip whose stop order can't be trusted (an unusable
+`stop_sequence`, or one sequence number naming two different stops) contributes
+no edges, because pairing its remaining rows would invent links. Repeated rows
+for the same stop are de-duplicated and negative runtimes are nulled. All of
+these are counted in `TransitGraph.diagnostics` rather than failing the run.
 """
 
 from __future__ import annotations
@@ -122,8 +124,10 @@ def _scan_bucket(
 
 
 def _typed_stop_times(raw_rows: pl.DataFrame) -> pl.DataFrame:
-    """Types one bucket's raw rows and guarantees the columns the graph reads."""
-    rows = typed("stop_times", raw_rows.lazy()).collect()
+    """Types one bucket's raw rows and guarantees the columns the graph reads.
+    Every row is kept, an unusable `stop_sequence` as null, so the caller can
+    see which trips have a hole in their stop order."""
+    rows = typed("stop_times", raw_rows.lazy(), drop_invalid=False).collect()
     missing = [
         pl.lit(None, dtype=pl.Int32).alias(c)
         for c in ("arrival_secs", "departure_secs")
@@ -193,11 +197,18 @@ def _build_edges_and_weights(
 
     for bucket in range(N_BUCKETS):
         rows = _typed_stop_times(_scan_bucket(stop_times_raw, bucket))
-        ordered = rows.sort(["trip_id", "stop_sequence"], maintain_order=True)
+        conflicting = (pl.col("stop_id").n_unique().over("trip_id", "stop_sequence") > 1) | pl.col(
+            "stop_sequence"
+        ).is_null()
+        broken = rows.filter(conflicting).select("trip_id").unique()
+        diagnostics["broken_sequence_trips"] += broken.height
+        ordered = rows.join(broken, on="trip_id", how="anti").sort(
+            ["trip_id", "stop_sequence"], maintain_order=True
+        )
         deduped = ordered.unique(
             subset=["trip_id", "stop_sequence"], keep="first", maintain_order=True
         )
-        diagnostics["duplicate_stop_time_rows"] += rows.height - deduped.height
+        diagnostics["duplicate_stop_time_rows"] += ordered.height - deduped.height
 
         hops = (
             deduped.with_columns(
@@ -420,6 +431,7 @@ def build_transit_graph(
         "intra_station_hops": 0,
         "duplicate_stop_time_rows": 0,
         "negative_runtime_hops": 0,
+        "broken_sequence_trips": 0,
     }
     edges, trip_weights = _build_edges_and_weights(lazy, stop_station, diagnostics)
     weights = _edge_weights(trip_weights, service_days)

@@ -96,6 +96,8 @@ contract.json               contract version, boundary, row counts, diagnostics,
 
 * **Station roll-up** (`stations.py`): `station_id = coalesce(didok, parent_station, stop_id)`.
   A hop between two platforms of one station is not an edge.
+* **No invented links**: a trip with an unusable `stop_sequence`, or one sequence number naming
+  two stops, contributes no edges (`broken_sequence_trips` in `diagnostics`).
 * **Bounded**: an edge is kept only when both ends are non-`external`. Edges come from the
   *full* nationwide `stop_times`, not the region-only subset, so trips that enter and leave the
   region repeatedly, and boundary-to-boundary hops, are counted correctly.
