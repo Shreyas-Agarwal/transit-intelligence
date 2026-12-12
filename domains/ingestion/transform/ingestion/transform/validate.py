@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 
 import polars as pl
 
+from .tables import Tables, as_lazy
+
 REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
     "stops": ("stop_id", "stop_name", "stop_lat", "stop_lon"),
     "routes": ("route_id",),
@@ -66,43 +68,50 @@ class ValidationFailed(Exception):
         super().__init__(f"snapshot {report.snapshot_version} failed validation:\n{details}")
 
 
-def _check_required_columns(table: str, df: pl.DataFrame, report: ValidationReport) -> None:
-    missing = [c for c in REQUIRED_COLUMNS.get(table, ()) if c not in df.columns]
+def _check_table(table: str, lf: pl.LazyFrame, report: ValidationReport) -> None:
+    """Required columns, not-null and row-count range in one streaming pass
+    over the table (only the required columns are read)."""
+    names = lf.collect_schema().names()
+    required = REQUIRED_COLUMNS.get(table, ())
+
+    missing = [c for c in required if c not in names]
     if missing:
         report.add(table, "required_columns", f"missing column(s): {missing}")
 
+    present = [c for c in required if c in names]
+    stats = lf.select(
+        pl.len().alias("__rows"), *[pl.col(c).null_count().alias(c) for c in present]
+    ).collect(engine="streaming")
 
-def _check_not_null(table: str, df: pl.DataFrame, report: ValidationReport) -> None:
-    for col in REQUIRED_COLUMNS.get(table, ()):
-        if col not in df.columns:
-            continue  # already reported by _check_required_columns
-        null_count = df[col].null_count()
+    for col in present:
+        null_count = stats[col][0]
         if null_count:
             report.add(table, "not_null", f"{col} has {null_count} null value(s)")
 
-
-def _check_row_count_range(table: str, df: pl.DataFrame, report: ValidationReport) -> None:
     bounds = ROW_COUNT_RANGE.get(table)
-    if bounds is None:
-        return
-    min_rows, max_rows = bounds
-    if not (min_rows <= df.height <= max_rows):
-        report.add(
-            table,
-            "row_count_range",
-            f"{df.height} rows outside expected [{min_rows}, {max_rows}] "
-            "(ADR 0011 order-of-magnitude bound)",
-        )
+    if bounds is not None:
+        min_rows, max_rows = bounds
+        rows = stats["__rows"][0]
+        if not (min_rows <= rows <= max_rows):
+            report.add(
+                table,
+                "row_count_range",
+                f"{rows} rows outside expected [{min_rows}, {max_rows}] "
+                "(ADR 0011 order-of-magnitude bound)",
+            )
 
 
-def _check_referential_integrity(tables: dict[str, pl.DataFrame], report: ValidationReport) -> None:
+def _check_referential_integrity(tables: dict[str, pl.LazyFrame], report: ValidationReport) -> None:
     for child_table, child_col, parent_table, parent_col in REFERENTIAL_INTEGRITY:
         child = tables.get(child_table)
         parent = tables.get(parent_table)
         if child is None or parent is None:
             continue
-        if child_col not in child.columns or parent_col not in parent.columns:
-            continue  # already reported by _check_required_columns
+        if (
+            child_col not in child.collect_schema().names()
+            or parent_col not in parent.collect_schema().names()
+        ):
+            continue  # already reported by _check_table
 
         orphans = (
             child.select(pl.col(child_col))
@@ -112,16 +121,19 @@ def _check_referential_integrity(tables: dict[str, pl.DataFrame], report: Valida
                 on=child_col,
                 how="anti",
             )
+            .select(pl.len())
+            .collect(engine="streaming")
+            .item()
         )
-        if orphans.height:
+        if orphans:
             report.add(
                 child_table,
                 "referential_integrity",
-                f"{orphans.height} {child_col} value(s) not found in {parent_table}.{parent_col}",
+                f"{orphans} {child_col} value(s) not found in {parent_table}.{parent_col}",
             )
 
 
-def validate_snapshot(snapshot_version: str, tables: dict[str, pl.DataFrame]) -> ValidationReport:
+def validate_snapshot(snapshot_version: str, tables: Tables) -> ValidationReport:
     """Runs every Tier 2 check against the given tables (keyed by GTFS file
     stem, e.g. `"stops"`, `"stop_times"`) and returns a report — never raises;
     callers decide what a failed report means for their run (see `pipeline.py`
@@ -129,11 +141,10 @@ def validate_snapshot(snapshot_version: str, tables: dict[str, pl.DataFrame]) ->
     """
     report = ValidationReport(snapshot_version=snapshot_version)
 
-    for table, df in tables.items():
-        _check_required_columns(table, df, report)
-        _check_not_null(table, df, report)
-        _check_row_count_range(table, df, report)
+    lazy = as_lazy(tables)
+    for table, lf in lazy.items():
+        _check_table(table, lf, report)
 
-    _check_referential_integrity(tables, report)
+    _check_referential_integrity(lazy, report)
 
     return report

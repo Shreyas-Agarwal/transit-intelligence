@@ -25,7 +25,7 @@ name prefix); `boundary` and `external` fall out of the same trip-adjacency
 logic unchanged, now classifying e.g. neighbouring-country stops instead of
 neighbouring-canton ones.
 
-Kept lazy through the joins (`.lazy()` / `.collect()` per step) per ADR 0011's
+Kept lazy through the joins (`.lazy()` / `.collect(engine="streaming")` per step) per ADR 0011's
 own processing guidance — predicate/projection pushdown and semi joins matter
 here since `stop_times` is tens of millions of rows nationwide.
 """
@@ -36,6 +36,8 @@ from dataclasses import dataclass
 
 import polars as pl
 
+from .tables import Tables, as_lazy
+
 
 @dataclass(frozen=True)
 class ZurichConfig:
@@ -43,8 +45,9 @@ class ZurichConfig:
 
 
 class ZurichSubsetBuilder:
-    def __init__(self, tables: dict[str, pl.DataFrame], config: ZurichConfig | None = None) -> None:
-        self.tables = tables
+    def __init__(self, tables: Tables, config: ZurichConfig | None = None) -> None:
+        # Lazy, so the ~50M-row `stop_times` is streamed rather than held in memory.
+        self.tables = as_lazy(tables)
         self.config = config or ZurichConfig()
 
     def build_internal_stop_ids(self) -> pl.DataFrame:
@@ -54,6 +57,7 @@ class ZurichSubsetBuilder:
             self.tables["stops"]
             .filter(pl.col("stop_name").str.starts_with(self.config.stop_prefix))
             .select("stop_id")
+            .collect(engine="streaming")
         )
 
     def build_boundary_stop_ids(
@@ -69,7 +73,7 @@ class ZurichSubsetBuilder:
             .join(internal_stop_ids.lazy(), on="stop_id", how="anti")
             .select("stop_id")
             .unique()
-            .collect()
+            .collect(engine="streaming")
         )
 
     def build_stops(
@@ -88,7 +92,7 @@ class ZurichSubsetBuilder:
             .lazy()
             .join(stop_type_lookup.lazy(), on="stop_id", how="left")
             .with_columns(pl.col("stop_type").fill_null("external"))
-            .collect()
+            .collect(engine="streaming")
         )
 
     def build_internal_stops(self, stops: pl.DataFrame) -> pl.DataFrame:
@@ -106,7 +110,7 @@ class ZurichSubsetBuilder:
             .join(stop_ids.lazy().select("stop_id"), on="stop_id", how="semi")
             .select("trip_id")
             .unique()
-            .collect()
+            .collect(engine="streaming")
         )
 
     def build_trips(self, trip_ids: pl.DataFrame) -> pl.DataFrame:
@@ -114,7 +118,7 @@ class ZurichSubsetBuilder:
             self.tables["trips"]
             .lazy()
             .join(trip_ids.lazy(), on="trip_id", how="semi")
-            .collect()
+            .collect(engine="streaming")
         )
 
     def build_routes(self, trips: pl.DataFrame) -> pl.DataFrame:
@@ -122,7 +126,7 @@ class ZurichSubsetBuilder:
             self.tables["routes"]
             .lazy()
             .join(trips.lazy().select("route_id").unique(), on="route_id", how="semi")
-            .collect()
+            .collect(engine="streaming")
         )
 
     def build_classified_trips(
@@ -156,7 +160,9 @@ class ZurichSubsetBuilder:
         )
 
         classified_trips = (
-            zurich_trips.lazy().join(trip_classification, on="trip_id", how="inner").collect()
+            zurich_trips.lazy()
+            .join(trip_classification, on="trip_id", how="inner")
+            .collect(engine="streaming")
         )
 
         internal_trips = classified_trips.filter(pl.col("trip_type") == "internal").drop(
@@ -191,7 +197,9 @@ class ZurichSubsetBuilder:
         )
 
         classified_routes = (
-            zurich_routes.lazy().join(route_classification, on="route_id", how="inner").collect()
+            zurich_routes.lazy()
+            .join(route_classification, on="route_id", how="inner")
+            .collect(engine="streaming")
         )
 
         internal_routes = classified_routes.filter(pl.col("classification") == "internal").drop(
@@ -206,12 +214,17 @@ class ZurichSubsetBuilder:
 
         return internal_routes, crossing_routes, mixed_routes
 
-    def build_stop_times(self, trip_ids: pl.DataFrame) -> pl.DataFrame:
+    def build_stop_times(
+        self, trip_ids: pl.DataFrame, source: pl.DataFrame | None = None
+    ) -> pl.DataFrame:
+        """`stop_times` rows of `trip_ids`. Pass `source` (an already-derived
+        `stop_times` subset) to filter that instead of rescanning the full
+        nationwide table."""
+        base = self.tables["stop_times"] if source is None else source.lazy()
         return (
-            self.tables["stop_times"]
-            .lazy()
+            base
             .join(trip_ids.lazy().select("trip_id").unique(), on="trip_id", how="semi")
-            .collect()
+            .collect(engine="streaming")
         )
 
     def build_calendar(self, trips: pl.DataFrame) -> pl.DataFrame | None:
@@ -221,7 +234,7 @@ class ZurichSubsetBuilder:
             self.tables["calendar"]
             .lazy()
             .join(trips.lazy().select("service_id").unique(), on="service_id", how="semi")
-            .collect()
+            .collect(engine="streaming")
         )
 
     def build_calendar_dates(self, trips: pl.DataFrame) -> pl.DataFrame | None:
@@ -231,7 +244,7 @@ class ZurichSubsetBuilder:
             self.tables["calendar_dates"]
             .lazy()
             .join(trips.lazy().select("service_id").unique(), on="service_id", how="semi")
-            .collect()
+            .collect(engine="streaming")
         )
 
     def build_agencies(self, routes: pl.DataFrame) -> pl.DataFrame | None:
@@ -241,7 +254,7 @@ class ZurichSubsetBuilder:
             self.tables["agency"]
             .lazy()
             .join(routes.lazy().select("agency_id").unique(), on="agency_id", how="semi")
-            .collect()
+            .collect(engine="streaming")
         )
 
     def build_frequencies(self, trips: pl.DataFrame) -> pl.DataFrame | None:
@@ -251,7 +264,7 @@ class ZurichSubsetBuilder:
             self.tables["frequencies"]
             .lazy()
             .join(trips.lazy().select("trip_id").unique(), on="trip_id", how="semi")
-            .collect()
+            .collect(engine="streaming")
         )
 
 
@@ -298,7 +311,7 @@ class ZurichSubset:
 
 
 def build_zurich_subset(
-    tables: dict[str, pl.DataFrame], config: ZurichConfig | None = None
+    tables: Tables, config: ZurichConfig | None = None
 ) -> ZurichSubset:
     builder = ZurichSubsetBuilder(tables, config)
 
@@ -317,8 +330,9 @@ def build_zurich_subset(
     internal_stops = builder.build_internal_stops(stops)
 
     stop_times = builder.build_stop_times(trip_ids)
-    internal_stop_times = builder.build_stop_times(internal_trips)
-    crossing_stop_times = builder.build_stop_times(crossing_trips)
+    # Derived from the already-subset `stop_times`, not the nationwide table.
+    internal_stop_times = builder.build_stop_times(internal_trips, source=stop_times)
+    crossing_stop_times = builder.build_stop_times(crossing_trips, source=stop_times)
 
     return ZurichSubset(
         stops=stops,

@@ -162,3 +162,29 @@ snapshot; the static Silver fields above are unaffected either way.
   to `<repo_root>/data/silver/static`.
 * `GTFS_S_SILVER_GRAPH_DIR` — where Silver graph snapshots are written.
   Defaults to `<repo_root>/data/silver/graph`.
+
+## Memory budget
+
+The nationwide feed is large — `stop_times` ~50M rows, `calendar_dates` ~9.4M,
+`trips` ~3M, every column a string — so the pipeline is built to run in about
+**3 GB**, not to load the feed into memory:
+
+* Tables are `scan_parquet` `LazyFrame`s (`pipeline._load_tables`), never read up
+  front; each stage reads only the columns it needs and collects with the
+  streaming engine. Loading everything eagerly peaks above 7 GB before any work.
+* `subset.py` derives the internal/crossing `stop_times` from the already
+  filtered Zurich `stop_times`, not by rescanning the nationwide table.
+* `graph.py` builds edges one `trip_id` hash bucket at a time
+  (`N_BUCKETS = 16`). A trip's rows all land in one bucket, so consecutive-stop
+  pairing is exact; sorting all ~50M rows at once needs ~7-8 GB.
+* `pipeline.py` drops the Silver artifact frames after writing them, before
+  graph construction.
+
+Measured on the 2026-12-10 feed: ~16 s wall, ~3.1 GiB peak RSS. To verify after
+changing any of this, run under a hard cap so an overrun kills only the
+process, not your desktop:
+
+```bash
+systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0 \
+  uv run python -m ingestion.transform latest
+```

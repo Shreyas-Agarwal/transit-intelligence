@@ -242,3 +242,44 @@ def test_multiple_entries_and_exits_within_one_trip():
     pairs = set(zip(graph.edges["source_stop_id"], graph.edges["target_stop_id"], strict=True))
     assert pairs == {("A", "B"), ("C", "D")}
     assert sorted(graph.nodes["stop_id"]) == ["A", "B", "C", "D"]
+
+
+def test_bucketed_edges_match_a_single_pass_reference():
+    """Edges are built per `trip_id` hash bucket (to bound memory). Counts must
+    equal a plain one-pass computation even though a route's trips, and a
+    stop pair's trips, are spread across many buckets."""
+    n_trips, n_routes, n_stops = 3_000, 40, 12
+    stops = _stops({f"S{i}": (f"Stop {i}", 0.0, 0.0, "internal") for i in range(n_stops)})
+    trips = pl.DataFrame(
+        {
+            "trip_id": [f"T{i}" for i in range(n_trips)],
+            "route_id": [f"R{i % n_routes}" for i in range(n_trips)],
+        }
+    )
+    stop_times = pl.DataFrame(
+        {
+            "trip_id": [f"T{i // 5}" for i in range(n_trips * 5)],
+            "stop_id": [f"S{((i // 5) * 3 + i % 5) % n_stops}" for i in range(n_trips * 5)],
+            "stop_sequence": [str(i % 5) for i in range(n_trips * 5)],
+        }
+    )
+
+    reference = (
+        stop_times.with_columns(pl.col("stop_sequence").cast(pl.Int64))
+        .sort(["trip_id", "stop_sequence"])
+        .with_columns(pl.col("stop_id").shift(-1).over("trip_id").alias("target_stop_id"))
+        .rename({"stop_id": "source_stop_id"})
+        .drop_nulls("target_stop_id")
+        .join(trips, on="trip_id")
+        .group_by(["source_stop_id", "target_stop_id"])
+        .agg(
+            pl.col("route_id").n_unique().cast(pl.UInt32).alias("route_count"),
+            pl.col("trip_id").n_unique().cast(pl.UInt32).alias("trip_count"),
+        )
+        .sort(["source_stop_id", "target_stop_id"])
+    )
+
+    graph = build_transit_graph(_tables(trips, stop_times), stops)
+
+    assert graph.edges.height > 0
+    assert graph.edges.equals(reference)
