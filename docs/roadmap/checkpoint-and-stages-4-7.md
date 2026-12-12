@@ -13,8 +13,8 @@ stands on; Stage 7 is the goal.
 ## 1. Where we are
 
 **Update, Stage 4 (edge geometry,
-[ADR 0017](../architecture/adr/0017-edge-geometry.md), Proposed):** done on
-`feat/edge-geometry`. All 4,808 edges of 2026-12-10 have a straight line; road- and
+[ADR 0017](../architecture/adr/0017-edge-geometry.md), Accepted):** merged
+(PR #30). All 4,808 edges of 2026-12-10 have a straight line; road- and
 rail-following geometry (v2) is deferred. **Stage 5 is next.**
 
 **Update, Silver hardening (contract version 3,
