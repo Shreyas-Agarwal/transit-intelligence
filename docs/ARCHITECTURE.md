@@ -38,8 +38,7 @@ graph LR
     Join -->|live updates| Web
 ```
 
-The order and completion criteria are in the
-[checkpoint and stage plan](roadmap/checkpoint-and-stages-4-7.md).
+A timetable comparer on the network page comes before this real-time path.
 
 ## Component diagrams
 

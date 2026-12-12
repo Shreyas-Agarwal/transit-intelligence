@@ -6,7 +6,12 @@
 * **Theme:** From network model to a live, visible network
 * **Branch:** one branch and one PR per stage (`feat/edge-geometry`, `feat/map-frontend`, `feat/scheduled-animation`, `feat/realtime-join`)
 * **Prerequisite:** Sprint 05 merged; ADR 0015 accepted or amended; the decisions below made.
-* **Detailed plan and checkpoint:** `docs/roadmap/checkpoint-and-stages-4-7.md`
+
+---
+
+## Re-scoping (2026-12-13)
+
+Objectives 1 and 2 are done. A timetable comparer on the network page is next; Objectives 3 and 4 are deferred until after it.
 
 ---
 
@@ -50,7 +55,7 @@ Sprint 05 left a typed, tolerant Silver layer and a weighted station network (AD
 
 ## Objectives
 
-Each objective is one stage of the checkpoint document and ships as its own PR. Detail — inputs, requirements, completion criteria — lives there; the summaries below are the contract.
+Each objective ships as its own PR.
 
 ### Objective 1 – Edge Geometry
 

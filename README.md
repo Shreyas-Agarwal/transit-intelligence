@@ -121,7 +121,7 @@ Transit Intelligence is pre-1.0. The sections above describe the target architec
 | Scheduled-vehicle animation | Not started |
 | Real-time ingestion and join | Poller written, not verified |
 
-The order of work is in the [stage plan](docs/roadmap/checkpoint-and-stages-4-7.md).
+Next is a timetable comparer on the network page. The animation and real-time work are deferred until after it.
 
 This repository is public to support discussion and review of the architecture rather than to invite local deployment at this stage. The `ingestion` service can be run and inspected independently.
 
