@@ -102,6 +102,7 @@ rejected and `latest` stays where it was. Ratios are over the rows of the table,
 | `stops.stop_name` | blank | 1% |
 | `stop_times.arrival_time`, `departure_time` | unparseable | 0.5% |
 | `calendar`, `calendar_dates` | unusable row | 0.1% **of services** |
+| `frequencies` | unusable row | 0.1% |
 | `transfers`, `frequencies` references | unresolved | no limit; marked and reported |
 
 A feed with neither `calendar` nor `calendar_dates` is reported as an error and makes journey
