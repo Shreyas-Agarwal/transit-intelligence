@@ -41,7 +41,7 @@ Sprint 05 left a typed, tolerant Silver layer and a weighted station network (AD
 | Decision | Recommendation |
 | --- | --- |
 | Geographic boundary for "Zurich" (box, city polygon, canton) | Decide; a polygon needs a boundary dataset |
-| Geometry: straight lines first, or OpenStreetMap map-matching | Straight lines first |
+| Geometry: straight lines first, or OpenStreetMap map-matching | **Decided:** straight lines; map-matching deferred ([ADR 0017](../../../architecture/adr/0017-edge-geometry.md)) |
 | Basemap and library | MapLibre GL + OpenStreetMap tiles |
 | Front-end dependency set (React/Vite named in README) | Needs explicit consent — `AGENTS.md` |
 | `feat/ingestion-v3` (lakehouse): park or adopt | Decide before Objective 4; conflicts with ADR 0014 |

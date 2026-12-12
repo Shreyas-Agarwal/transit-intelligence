@@ -116,6 +116,7 @@ from the version being processed). The canonical model is the **station graph**:
 nodes.parquet               one row per station inside the region or on a regional trip
 edges.parquet               directed (source_station, target_station, mode): trip/route/line counts,
                             avg_daily_trips, mean_runtime_s, distance_m, edge_key
+edge_geometry.parquet       (edge_key, geometry_source, coordinates [lon, lat], length_m), one row per edge
 edge_weights.parquet        (edge_key, dow 1-7, band, trips_per_day, implied_average_headway_min)
 transfer_edges.parquet      walking links between different stations (min_transfer_time_s)
 node_metrics.parquet        degree, strength, PageRank, betweenness, connected components
@@ -126,6 +127,10 @@ suitability.json            what this snapshot is fit for
 
 * **Station roll-up** (`stations.py`): `station_id = coalesce(didok, parent_station, stop_id)`.
   A hop between two platforms of one station is not an edge.
+* **Geometry** (`geometry.py`,
+  [ADR 0017](../../../docs/architecture/adr/0017-edge-geometry.md)): straight station-to-station
+  lines in GeoJSON coordinate order. A `GeometrySource` can replace individual lines (the seam for
+  road- and rail-following geometry); edges it omits or draws wrongly stay straight.
 * **No invented links**: a trip with an unusable `stop_sequence`, or one sequence number naming
   two stops, contributes no edges (`broken_sequence_trips` in `diagnostics`).
 * **Bounded**: an edge is kept only when both ends are network nodes. Edges come from the
@@ -207,7 +212,7 @@ The nationwide feed is large — `stop_times` ~50M rows, `calendar_dates` ~9.4M,
 * `subset.py` derives the internal/crossing `stop_times` from the already
   filtered Zurich `stop_times`, not by rescanning the nationwide table.
 * `graph.py` builds edges one `trip_id` hash bucket at a time
-  (`N_BUCKETS = 16`). A trip's rows all land in one bucket, so consecutive-stop
+  (`N_BUCKETS = 32`). A trip's rows all land in one bucket, so consecutive-stop
   pairing is exact; sorting all ~50M rows at once needs ~7-8 GB.
 * `pipeline.py` drops the Silver artifact frames after writing them, before
   graph construction.

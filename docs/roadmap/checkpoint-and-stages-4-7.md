@@ -12,10 +12,14 @@ stands on; Stage 7 is the goal.
 
 ## 1. Where we are
 
+**Update, Stage 4 (edge geometry,
+[ADR 0017](../architecture/adr/0017-edge-geometry.md), Proposed):** done on
+`feat/edge-geometry`. All 4,808 edges of 2026-12-10 have a straight line; road- and
+rail-following geometry (v2) is deferred. **Stage 5 is next.**
+
 **Update, Silver hardening (contract version 3,
-[ADR 0016](../architecture/adr/0016-silver-reliability-model.md), Accepted):** done on
-`feat/silver-hardening`, ahead of Stage 4. The bullets below describe the state at the end of
-Sprint 05.
+[ADR 0016](../architecture/adr/0016-silver-reliability-model.md), Accepted):** merged ahead of
+Stage 4. The bullets below describe the state at the end of Sprint 05.
 
 ### Done and verified on the real nationwide feed
 
@@ -39,7 +43,7 @@ Sprint 05.
 
 ### Not started
 
-Edge geometry (Stage 4), the map (5), the scheduled-vehicle animation (6), and everything
+The map (Stage 5), the scheduled-vehicle animation (6), and everything
 real-time (7). The realtime crate `domains/ingestion/extract/realtime` exists (poller,
 decoder, Redpanda producer) but has **no tests and has never been verified**; the
 `service-alerts` crate is a stub.
@@ -49,7 +53,6 @@ decoder, Redpanda producer) but has **no tests and has never been verified**; th
 | Decision | Default in place | Notes |
 | --- | --- | --- |
 | **Geographic boundary** of "Zurich" | lat 47.32–47.46, lon 8.44–8.63 | A box cannot express the city limit and admits neighbouring municipalities; a polygon is a new data source. Part of ADR 0015. |
-| **Geometry source** | none | Straight lines first (recommended) vs OSM map-matching. Feed has no `shapes.txt`. |
 | **Basemap + map library** | none | Recommended: MapLibre GL with OpenStreetMap-based tiles (free, no billing). |
 | **`feat/ingestion-v3`** (MinIO + Polaris + Iceberg) | parked | Changes how Bronze is stored; conflicts with ADR 0014's local-first design. Must be decided before Stage 7 storage. |
 | **Accept ADR 0015** | Proposed | |
@@ -83,6 +86,8 @@ inside a **3 GB** budget (verify under a hard cap, see §5).
 * Stops and nodes carry `geographic_scope` and `network_relation`; `location_state` may be
   other than `ok`, so a map must handle a station without coordinates.
 * Consumers check `suitability.json` for their use.
+* `edge_geometry.parquet` has one line per edge, `[lon, lat]` from source to target; lines can be
+  null for unlocated stations (ADR 0017).
 * `service_days (service_id, date)` says which trips run on a date.
 * Every output carries `contract.json` (version, boundary, row counts, diagnostics, warnings).
   Consumers must check `contract_version`.
@@ -94,6 +99,9 @@ inside a **3 GB** budget (verify under a hard cap, see §5).
 ## 4. The stages
 
 ### Stage 4 — Edge geometry
+
+**Done** (ADR 0017). v2 is deferred. For Stage 5: 40 edges are over 100 km (long-distance trains),
+A → B and B → A lines coincide, and the browser export format is still to be chosen.
 
 **Goal:** every edge in `edges.parquet` can be drawn on a map.
 
@@ -198,7 +206,3 @@ rate, and visible against the schedule; the realtime path has tests and an ADR.
 * `frequencies.txt` is empty for the zone: headway is derived from scheduled departures.
 * `data/silver/*/gtfs_fp2026_20260819` was produced by the old v1 contract — re-transform before using.
 * Weights average over the whole feed validity window (~one year); a date-range option does not exist yet.
-* After PR #27 merges, update the Phase 1 sprint table (`phase-1/!README.md`): Sprint 05 → Completed,
-  Sprint 06 → Planned. It is left alone in this PR because #27 edits the same lines.
-* Merge order: housekeeping PR #27 renumbers the network ADR to 0015 in the Sprint 05 spec and
-  renames ADRs 008/009; this stage's PR leaves those lines alone.
