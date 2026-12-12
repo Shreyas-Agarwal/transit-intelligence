@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+import polars as pl
+
+from ingestion.transform.ids import stable_key
+from ingestion.transform.stations import assign_stations, build_stations
+
+STOPS = pl.DataFrame(
+    {
+        "stop_id": ["Parent8503000", "8503000:0:1", "8503000:0:2", "8503001", "LONER"],
+        "stop_name": ["Zürich HB", "Zürich HB", "Zürich HB", "Zürich Stadelhofen", "Nowhere"],
+        "stop_lat": [47.378, 47.3781, 47.3779, 47.366, 46.0],
+        "stop_lon": [8.540, 8.5401, 8.5399, 8.548, 7.0],
+        "location_type": [1, 0, 0, 0, 0],
+        "parent_station": [None, "Parent8503000", "Parent8503000", None, None],
+        "didok": ["8503000", "8503000", "8503000", "8503001", None],
+        "stop_type": ["external", "internal", "boundary", "internal", "external"],
+    }
+)
+
+
+def test_platforms_roll_up_to_their_didok_station():
+    out = assign_stations(STOPS)
+    by_stop = dict(zip(out["stop_id"], out["station_id"], strict=True))
+    assert by_stop["8503000:0:1"] == by_stop["8503000:0:2"] == by_stop["Parent8503000"] == "8503000"
+    assert by_stop["8503001"] == "8503001"
+
+
+def test_stop_without_didok_or_parent_is_its_own_station():
+    out = assign_stations(STOPS.filter(pl.col("stop_id") == "LONER"))
+    assert out["station_id"][0] == "LONER"
+
+
+def test_station_keys_are_the_documented_stable_keys():
+    out = assign_stations(STOPS).filter(pl.col("stop_id") == "8503000:0:1")
+    assert out["station_key"][0] == stable_key("station", "8503000")
+    assert out["stop_key"][0] == stable_key("stop", "8503000:0:1")
+
+
+def test_station_takes_name_and_position_from_its_parent_and_counts_platforms():
+    st = build_stations(STOPS).filter(pl.col("station_id") == "8503000").row(0, named=True)
+    assert (st["station_name"], st["station_lat"], st["station_lon"]) == (
+        "Zürich HB",
+        47.378,
+        8.540,
+    )
+    assert st["n_stops"] == 2  # the two platforms, not the parent row
+
+
+def test_station_type_is_the_strongest_of_its_members():
+    types = dict(
+        zip(
+            build_stations(STOPS)["station_id"],
+            build_stations(STOPS)["station_type"],
+            strict=True,
+        )
+    )
+    assert types == {"8503000": "internal", "8503001": "internal", "LONER": "external"}
+
+
+def test_assign_stations_is_idempotent():
+    once = assign_stations(STOPS)
+    assert once.equals(assign_stations(once))
