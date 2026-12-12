@@ -44,6 +44,7 @@ from .analytics import compute_analytics
 from .contract import typed
 from .ids import with_stable_key
 from .modes import mode_family
+from .reliability import broken_trips
 from .service_calendar import weekday_date_counts
 from .stations import assign_stations, build_stations
 from .tables import Tables
@@ -127,9 +128,9 @@ def _scan_bucket(
 
 def _typed_stop_times(raw_rows: pl.DataFrame) -> pl.DataFrame:
     """Types one bucket's raw rows and guarantees the columns the graph reads.
-    Every row is kept, an unusable `stop_sequence` as null, so the caller can
-    see which trips have a hole in their stop order."""
-    rows = typed("stop_times", raw_rows.lazy(), drop_invalid=False).collect()
+    An unusable `stop_sequence` stays as a null row, so the caller can see which
+    trips have a hole in their stop order."""
+    rows = typed("stop_times", raw_rows.lazy()).collect()
     missing = [
         pl.lit(None, dtype=pl.Int32).alias(c)
         for c in ("arrival_secs", "departure_secs")
@@ -199,10 +200,7 @@ def _build_edges_and_weights(
 
     for bucket in range(N_BUCKETS):
         rows = _typed_stop_times(_scan_bucket(stop_times_raw, bucket))
-        conflicting = (pl.col("stop_id").n_unique().over("trip_id", "stop_sequence") > 1) | pl.col(
-            "stop_sequence"
-        ).is_null()
-        broken = rows.filter(conflicting).select("trip_id").unique()
+        broken = broken_trips(rows)
         diagnostics["broken_sequence_trips"] += broken.height
         ordered = rows.join(broken, on="trip_id", how="anti").sort(
             ["trip_id", "stop_sequence"], maintain_order=True

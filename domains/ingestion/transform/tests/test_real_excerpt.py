@@ -84,7 +84,7 @@ def test_pipeline_builds_the_network_from_real_data(silver_env):
     assert set(weights["band"]) <= {"night", "am_peak", "midday", "pm_peak", "evening"}
 
     meta = json.loads((graph / "contract.json").read_text())
-    assert meta["contract_version"] == "2"
+    assert meta["contract_version"] == "3"
     assert meta["snapshot_version"] == "gtfs_fp2026_20261210"
 
 

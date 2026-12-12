@@ -276,6 +276,16 @@ def compare_snapshots(old: str, new: str) -> Comparison:
                 "python -m ingestion.transform --version <version>"
             )
 
+    contracts = {
+        json.loads((d / "contract.json").read_text())["contract_version"]
+        for d in (o_static, n_static, o_graph, n_graph)
+    }
+    if len(contracts) > 1:
+        raise ValueError(
+            f"snapshots were transformed under contract versions {sorted(contracts)}; "
+            "derived keys differ between them, so transform both again"
+        )
+
     o_nodes, n_nodes = _read(o_graph, "nodes"), _read(n_graph, "nodes")
     o_edges, n_edges = _read(o_graph, "edges"), _read(n_graph, "edges")
     names = pl.concat([o_nodes, n_nodes]).select("station_id", "station_name").unique("station_id")

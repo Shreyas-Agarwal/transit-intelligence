@@ -7,9 +7,10 @@ responsibility is to turn one Bronze snapshot into one transformed (Silver)
 snapshot:
 
 1. Load every Parquet table the Bronze snapshot actually contains.
-2. Validate them (Tier 2 checks — `validate.py`). A failing snapshot stops
-   here: no Silver output is written for it, mirroring the Bronze downloader's
-   own "never publish something broken" invariant.
+2. Validate and conform them (`validate.py`, `reliability.py`; ADR 0016) and
+   persist the diagnostics. A failing snapshot stops here: no Silver output is
+   written for it, mirroring the Bronze downloader's own "never publish
+   something broken" invariant.
 3. Derive the Zurich operational subset (ADR 0011 — `subset.py`) and publish
    it to `data/silver/static/<version>/`, advancing `latest` (`silver_paths.py`).
 4. Derive the canonical transit graph (`graph.py`) from that *same* version's
@@ -26,17 +27,18 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 
 import polars as pl
 
-from .contract import CONTRACT, CONTRACT_VERSION, quarantined
+from .diagnostics import build_manifest, write_diagnostics
 from .graph import TransitGraph, build_transit_graph
+from .ids import KeyCollisionError
+from .reliability import REJECT_LIMITS, Check, Severity, mark_relationships
 from .silver_paths import SilverLayout, graph_root
 from .snapshots import Snapshot
 from .subset import ZurichConfig, build_zurich_subset
-from .validate import ValidationReport, validate_snapshot
+from .validate import ROW_COUNT_RANGE, ValidationReport, validate_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +54,7 @@ class TransformResult:
     # failed — the static Silver output above is unaffected either way.
     graph_path: Path | None = None
     graph_row_counts: dict[str, int] | None = None
+    diagnostics_path: Path | None = None
 
 
 def _load_tables(snapshot: Snapshot) -> dict[str, pl.LazyFrame]:
@@ -68,15 +71,14 @@ def _load_tables(snapshot: Snapshot) -> dict[str, pl.LazyFrame]:
 
 
 def _write_meta(
-    directory: Path, snapshot: Snapshot, report: ValidationReport, **extra: object
+    directory: Path, manifest: dict[str, object], report: ValidationReport, **extra: object
 ) -> None:
-    """`contract.json`: which contract produced these files, from what, and every
-    defect that was tolerated to produce them — so a consumer (or the realtime
-    join) can check compatibility and a human can see what was quarantined."""
+    """`contract.json`: the versions that produced these files and every defect
+    that was tolerated to produce them — so a consumer (or the realtime join)
+    can check compatibility and a human can see what was quarantined."""
     payload = {
-        "contract_version": CONTRACT_VERSION,
-        "snapshot_version": snapshot.version,
-        "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        **manifest,
+        "snapshot_version": manifest["snapshot_id"],
         "boundary": asdict(ZurichConfig()),
         "warnings": [str(w) for w in report.warnings],
         **extra,
@@ -88,6 +90,7 @@ def _write_silver_snapshot(
     snapshot: Snapshot,
     artifacts: dict[str, pl.DataFrame],
     report: ValidationReport,
+    manifest: dict[str, object],
     quarantine: dict[str, pl.DataFrame],
 ) -> Path:
     layout = SilverLayout()
@@ -104,7 +107,7 @@ def _write_silver_snapshot(
 
     _write_meta(
         staging_dir,
-        snapshot,
+        manifest,
         report,
         row_counts={name: df.height for name, df in artifacts.items()},
         quarantined_rows={name: df.height for name, df in quarantine.items()},
@@ -115,7 +118,10 @@ def _write_silver_snapshot(
 
 
 def _write_graph_snapshot(
-    snapshot: Snapshot, graph: TransitGraph, report: ValidationReport
+    snapshot: Snapshot,
+    graph: TransitGraph,
+    report: ValidationReport,
+    manifest: dict[str, object],
 ) -> Path:
     layout = SilverLayout(graph_root())
     staging_dir = layout.staging_dir(snapshot.version)
@@ -126,7 +132,7 @@ def _write_graph_snapshot(
         df.write_parquet(staging_dir / f"{name}.parquet")
     _write_meta(
         staging_dir,
-        snapshot,
+        manifest,
         report,
         row_counts={name: df.height for name, df in artifacts.items()},
         diagnostics=graph.diagnostics,
@@ -139,28 +145,56 @@ def _write_graph_snapshot(
     return final_dir
 
 
+def _config() -> dict[str, object]:
+    """Everything besides the input and the code that can change the output."""
+    return {
+        "boundary": asdict(ZurichConfig()),
+        "reject_limits": {f"{t}.{f}": limit for (t, f), limit in REJECT_LIMITS.items()},
+        "row_count_range": ROW_COUNT_RANGE,
+    }
+
+
 def transform_snapshot(snapshot: Snapshot) -> TransformResult:
     """Transforms one Bronze snapshot into one transformed snapshot."""
-    tables = _load_tables(snapshot)
-    report = validate_snapshot(snapshot.version, tables)
+    report = validate_snapshot(snapshot.version, _load_tables(snapshot))
+    manifest = build_manifest(snapshot, report, _config())
 
-    if not report.passed:
+    subset = None
+    if report.passed and report.conformed is not None:
+        try:
+            subset = build_zurich_subset(report.conformed.tables)
+        except KeyCollisionError as error:
+            report.checks.append(
+                Check(
+                    "stops",
+                    "key",
+                    "collision",
+                    "rejected",
+                    1,
+                    1,
+                    severity=Severity.FATAL,
+                    note=str(error),
+                )  # fmt: skip
+            )
+            manifest["outcome"] = "rejected"
+    diagnostics_path = write_diagnostics(snapshot, report, manifest)
+
+    if subset is None or report.conformed is None:
         return TransformResult(
-            snapshot=snapshot, validation=report, silver_path=None, artifact_row_counts=None
+            snapshot=snapshot,
+            validation=report,
+            silver_path=None,
+            artifact_row_counts=None,
+            diagnostics_path=diagnostics_path,
         )
 
-    # Rows excluded by the contract (unparseable required values) are kept, raw,
-    # for inspection; `validate_snapshot` already rejected a snapshot with too many.
-    quarantine = {
-        name: rows
-        for name in CONTRACT
-        if name in tables and (rows := quarantined(name, tables[name])).height
-    }
-    # The subset and graph stages are handed the *raw* tables and type what
-    # they need after filtering (see `subset.py`, `graph.py`).
-    subset = build_zurich_subset(tables)
-    artifacts = subset.artifacts()
-    silver_path = _write_silver_snapshot(snapshot, artifacts, report, quarantine)
+    # The subset and graph stages are handed the conformed, *untyped* tables and
+    # type what they need after filtering (see `subset.py`, `graph.py`).
+    tables = report.conformed.tables
+    artifacts = mark_relationships(subset.artifacts(), report.conformed)
+    silver_path = _write_silver_snapshot(
+        snapshot, artifacts, report, manifest, report.conformed.quarantine
+    )
     # Everything the later steps need from the subset, then let the (large)
     # artifact frames go: they're on disk now, and holding them through graph
     # construction is what pushes peak memory past the ~3 GB budget.
@@ -173,7 +207,7 @@ def transform_snapshot(snapshot: Snapshot) -> TransformResult:
     graph_row_counts: dict[str, int] | None = None
     try:
         graph = build_transit_graph(tables, stops, service_days)
-        graph_path = _write_graph_snapshot(snapshot, graph, report)
+        graph_path = _write_graph_snapshot(snapshot, graph, report, manifest)
         graph_row_counts = {name: df.height for name, df in graph.artifacts().items()}
     except Exception:
         logger.exception(
@@ -189,4 +223,5 @@ def transform_snapshot(snapshot: Snapshot) -> TransformResult:
         artifact_row_counts=artifact_row_counts,
         graph_path=graph_path,
         graph_row_counts=graph_row_counts,
+        diagnostics_path=diagnostics_path,
     )

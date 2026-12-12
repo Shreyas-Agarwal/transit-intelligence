@@ -17,10 +17,10 @@ def test_missing_required_column_fails(good_tables):
     report = validate_snapshot("20260805", tables)
 
     assert not report.passed
-    assert any(f.table == "stops" and f.check == "required_columns" for f in report.failures)
+    assert "stops.stop_lat.missing_column" in _checks(report)
 
 
-def test_null_in_required_column_fails(good_tables):
+def test_a_single_blank_stop_name_is_tolerated_and_reported(good_tables):
     tables = dict(good_tables)
     stops = tables["stops"].clone()
     stops[0, "stop_name"] = None
@@ -28,8 +28,8 @@ def test_null_in_required_column_fails(good_tables):
 
     report = validate_snapshot("20260805", tables)
 
-    assert not report.passed
-    assert any(f.table == "stops" and f.check == "not_null" for f in report.failures)
+    assert report.passed, report.failures
+    assert "stops.stop_name.missing" in _checks(report, "warnings")
 
 
 def test_row_count_out_of_range_fails(good_tables):
@@ -39,10 +39,10 @@ def test_row_count_out_of_range_fails(good_tables):
     report = validate_snapshot("20260805", tables)
 
     assert not report.passed
-    assert any(f.table == "routes" and f.check == "row_count_range" for f in report.failures)
+    assert "routes.rows.out_of_range" in _checks(report)
 
 
-def test_orphaned_route_id_fails_referential_integrity(good_tables):
+def test_one_orphaned_route_id_is_marked_not_rejected(good_tables):
     tables = dict(good_tables)
     trips = tables["trips"].clone()
     trips[0, "route_id"] = "R_DOES_NOT_EXIST"
@@ -50,54 +50,72 @@ def test_orphaned_route_id_fails_referential_integrity(good_tables):
 
     report = validate_snapshot("20260805", tables)
 
-    assert not report.passed
-    assert any(f.table == "trips" and f.check == "referential_integrity" for f in report.failures)
+    assert report.passed, report.failures
+    assert "trips.route_id.unresolved" in _checks(report, "warnings")
 
 
-def test_missing_table_does_not_crash_referential_integrity():
-    # No "routes" table at all — referential integrity check should skip, not raise.
+def test_many_orphaned_route_ids_reject_the_snapshot(good_tables):
+    tables = dict(good_tables)
+    tables["trips"] = tables["trips"].with_columns(
+        pl.when(pl.int_range(pl.len()) % 100 == 0)
+        .then(pl.lit("R_DOES_NOT_EXIST"))
+        .otherwise("route_id")
+        .alias("route_id")
+    )
+    assert "trips.route_id.unresolved" in _checks(validate_snapshot("v", tables))
+
+
+def test_missing_required_table_is_rejected_without_crashing():
     tables = {
         "trips": pl.DataFrame({"trip_id": ["T1"], "route_id": ["R1"]}),
     }
     report = validate_snapshot("20260805", tables)
-    assert not any(f.check == "referential_integrity" for f in report.failures)
+    assert "stops.table.missing" in _checks(report)
 
 
 def _checks(report, attr="failures"):
-    return {(f.table, f.check) for f in getattr(report, attr)}
+    return {c.check_id for c in getattr(report, attr)}
 
 
-def test_duplicate_primary_key_fails(good_tables):
+def test_conflicting_duplicate_primary_key_fails(good_tables):
     tables = dict(good_tables)
     trips = tables["trips"].clone()
     trips[1, "trip_id"] = trips[0, "trip_id"]
     tables["trips"] = trips
-    assert ("trips", "unique_key") in _checks(validate_snapshot("v", tables))
+    assert "trips.trip_id.conflicting_duplicate" in _checks(validate_snapshot("v", tables))
 
 
-def test_a_few_unparseable_rows_are_tolerated_with_a_warning(good_tables):
-    # 1 bad latitude among 20,000 stops (0.005%) is under the quarantine threshold.
-    tables = dict(good_tables)
-    stops = tables["stops"].with_columns(pl.col("stop_lat").cast(pl.String))
-    stops[0, "stop_lat"] = "not-a-number"
-    tables["stops"] = stops
-
+def test_identical_duplicate_rows_are_deduplicated(good_tables):
+    tables = {
+        **good_tables,
+        "routes": pl.concat([good_tables["routes"], good_tables["routes"][:1]]),
+    }
     report = validate_snapshot("v", tables)
-
     assert report.passed, report.failures
-    assert ("stops", "quarantined_rows") in _checks(report, "warnings")
+    assert report.conformed is not None
+    assert report.conformed.conservation["routes"]["rows_deduplicated"] == 1
 
 
-def test_too_many_unparseable_rows_reject_the_snapshot(good_tables):
-    tables = dict(good_tables)
-    stops = tables["stops"].with_columns(
-        pl.when(pl.int_range(pl.len()) % 10 == 0)
+def _bad_latitude(good_tables, every: int):
+    stops = good_tables["stops"].with_columns(
+        pl.when(pl.int_range(pl.len()) % every == 0)
         .then(pl.lit("bad"))
         .otherwise(pl.col("stop_lat").cast(pl.String))
         .alias("stop_lat")
     )
-    tables["stops"] = stops
-    assert ("stops", "type_parse") in _checks(validate_snapshot("v", tables))
+    return {**good_tables, "stops": stops}
+
+
+def test_a_few_unusable_coordinates_are_tolerated(good_tables):
+    report = validate_snapshot("v", _bad_latitude(good_tables, 10_000))
+    assert report.passed, report.failures
+    assert "stops.stop_lat.invalid" in _checks(report, "warnings")
+
+
+def test_too_many_unusable_coordinates_reject_the_snapshot(good_tables):
+    assert "stops.stop_lat.invalid" in _checks(
+        validate_snapshot("v", _bad_latitude(good_tables, 10))
+    )
 
 
 def test_unparseable_optional_value_is_a_warning_not_a_failure(good_tables):
@@ -107,7 +125,7 @@ def test_unparseable_optional_value_is_a_warning_not_a_failure(good_tables):
     tables["stop_times"] = st
     report = validate_snapshot("v", tables)
     assert report.passed
-    assert ("stop_times", "unparseable_value") in _checks(report, "warnings")
+    assert "stop_times.arrival_time.invalid" in _checks(report, "warnings")
 
 
 def test_dangling_transfer_and_frequency_references_warn_but_never_reject(
@@ -125,8 +143,8 @@ def test_dangling_transfer_and_frequency_references_warn_but_never_reject(
 
     assert report.passed, report.failures
     warned = _checks(report, "warnings")
-    assert ("transfers", "dangling_reference") in warned
-    assert ("frequencies", "dangling_reference") in warned
+    assert "transfers.from_stop_id.unresolved" in warned
+    assert "frequencies.trip_id.unresolved" in warned
 
 
 def test_service_without_calendar_information_warns(good_tables, optional_tables):
@@ -136,9 +154,9 @@ def test_service_without_calendar_information_warns(good_tables, optional_tables
     tables["trips"] = trips
     report = validate_snapshot("v", tables)
     assert report.passed
-    assert ("trips", "service_without_calendar") in _checks(report, "warnings")
+    assert "trips.service_id.unresolved" in _checks(report, "warnings")
 
 
 def test_optional_table_present_but_missing_its_required_columns_fails(good_tables):
     tables = {**good_tables, "calendar": pl.DataFrame({"service_id": ["S"]})}
-    assert ("calendar", "required_columns") in _checks(validate_snapshot("v", tables))
+    assert "calendar.start_date.missing_column" in _checks(validate_snapshot("v", tables))

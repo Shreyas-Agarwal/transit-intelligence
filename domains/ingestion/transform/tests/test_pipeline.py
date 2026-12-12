@@ -54,7 +54,7 @@ def test_invalid_snapshot_writes_no_silver_output(
 ):
     bad_tables = dict(good_tables)
     bad_trips = bad_tables["trips"].clone()
-    bad_trips[0, "route_id"] = "R_DOES_NOT_EXIST"
+    bad_trips[1, "trip_id"] = bad_trips[0, "trip_id"]
     bad_tables["trips"] = bad_trips
     snapshot_dir = write_snapshot(bronze_root, "gtfs_fp2026_20260805", bad_tables)
     monkeypatch.setenv("GTFS_S_SILVER_DIR", str(silver_root))
