@@ -1,0 +1,281 @@
+/**
+ * The map itself, in plain TypeScript (ADR 0013). No basemap and no outside
+ * requests: the network is drawn on paper at real coordinates, over water and
+ * borders from a committed file (ADR 0018).
+ */
+import * as maplibre from 'maplibre-gl';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import type { FeatureCollection } from 'geojson';
+
+import type { Meta } from '../data/network';
+import { placeLabels } from './labels';
+import { laneOffsets, MODES, modeSlot, type Dot, type Line } from './weights';
+
+maplibre.setWorkerUrl(workerUrl);
+
+export type Hover = { kind: 'line'; line: Line } | { kind: 'station'; station: Dot } | null;
+
+/** In the mode view a hairline would lose its colour, and lanes need air. */
+const MODE_MIN_WIDTH = 1.4;
+const LANE_GAP = 1;
+const CLOSE_SCALE = 2.2;
+
+const empty: FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+function theme() {
+	const style = getComputedStyle(document.documentElement);
+	const value = (name: string) => style.getPropertyValue(name).trim();
+	return {
+		paper: value('--paper'),
+		plate: value('--plate'),
+		ink: value('--ink'),
+		lake: value('--lake'),
+		shore: value('--shore'),
+		mid: value('--mid'),
+		lines: [0, 1, 2, 3].map((i) => value(`--w${i}`)),
+		widths: [0, 1, 2, 3].map((i) => Number(value(`--sw${i}`))),
+		modes: [...MODES, 'other'].map((mode) => [mode, value(`--m-${mode}`)] as const)
+	};
+}
+
+/** A step expression choosing a value by line class. */
+function byClass(values: (string | number)[]): maplibre.ExpressionSpecification {
+	const [first, ...rest] = values;
+	const steps = rest.flatMap((v, i) => [i + 1, v]);
+	return ['step', ['get', 'class'], first, ...steps] as unknown as maplibre.ExpressionSpecification;
+}
+
+function kind(name: string): maplibre.ExpressionSpecification {
+	return ['==', ['get', 'kind'], name];
+}
+
+export class NetworkMap {
+	private map: maplibre.Map;
+	private lines: Line[] = [];
+	private dots: Dot[] = [];
+	private labels: maplibre.Marker[] = [];
+	private ready: Promise<void>;
+	private loaded = false;
+	private byMode = false;
+	private themeWatch = new MutationObserver(() => {
+		if (this.loaded) this.redraw();
+	});
+
+	constructor(container: HTMLElement, region: Meta['region'], onHover: (hover: Hover) => void) {
+		this.map = new maplibre.Map({
+			container,
+			style: {
+				version: 8,
+				sources: {
+					// Absolute, because the worker that loads it has no page address to start from.
+					context: {
+						type: 'geojson',
+						data: new URL('/context/context.geojson', location.href).href
+					},
+					lines: { type: 'geojson', data: empty },
+					stations: { type: 'geojson', data: empty }
+				},
+				layers: [
+					{ id: 'paper', type: 'background' },
+					{ id: 'lakes', type: 'fill', source: 'context', filter: kind('lake') },
+					{ id: 'rivers', type: 'line', source: 'context', filter: kind('river') },
+					{ id: 'borders', type: 'line', source: 'context', filter: kind('border') },
+					{ id: 'city', type: 'line', source: 'context', filter: kind('city') },
+					{ id: 'lines', type: 'line', source: 'lines', layout: { 'line-cap': 'round' } },
+					{ id: 'stations', type: 'circle', source: 'stations' }
+				]
+			},
+			bounds: [
+				[region.min_lon, region.min_lat],
+				[region.max_lon, region.max_lat]
+			],
+			attributionControl: false,
+			dragRotate: false,
+			pitchWithRotate: false
+		});
+		this.map.touchZoomRotate.disableRotation();
+		this.map.addControl(new maplibre.NavigationControl({ showCompass: false }), 'bottom-right');
+		this.map.addControl(new maplibre.ScaleControl(), 'bottom-right');
+
+		this.ready = new Promise((resolve) => this.map.once('load', () => resolve()));
+		void this.ready.then(() => {
+			this.loaded = true;
+			this.redraw();
+		});
+		this.themeWatch.observe(document.documentElement, { attributeFilter: ['data-theme'] });
+
+		this.map.on('mousemove', (event) => {
+			if (!this.map.getLayer('lines')) return;
+			const { x, y } = event.point;
+			const hit = this.map.queryRenderedFeatures(
+				[
+					[x - 4, y - 4],
+					[x + 4, y + 4]
+				],
+				{ layers: ['stations', 'lines'] }
+			);
+			const feature = hit.find((f) => f.layer.id === 'stations') ?? hit[0];
+			this.map.getCanvas().style.cursor = feature ? 'pointer' : '';
+			if (!feature) return onHover(null);
+			const index = feature.properties.index as number;
+			const station = this.dots[index];
+			const line = this.lines[index];
+			if (feature.layer.id === 'stations') onHover(station ? { kind: 'station', station } : null);
+			else onHover(line ? { kind: 'line', line } : null);
+		});
+		this.map.on('moveend', () => this.drawLabels());
+	}
+
+	async show(lines: Line[], dots: Dot[]): Promise<void> {
+		await this.ready;
+		this.lines = lines;
+		this.dots = dots;
+		this.drawLines();
+		this.map.getSource<maplibre.GeoJSONSource>('stations')?.setData({
+			type: 'FeatureCollection',
+			features: dots.map((dot, index) => ({
+				type: 'Feature',
+				properties: { index, departures: dot.departures },
+				geometry: { type: 'Point', coordinates: [dot.lon, dot.lat] }
+			}))
+		});
+		this.drawLabels();
+	}
+
+	/** Colour lines by mode and separate the modes that share a link. */
+	setByMode(byMode: boolean): void {
+		this.byMode = byMode;
+		if (this.loaded) this.redraw();
+	}
+
+	destroy(): void {
+		this.themeWatch.disconnect();
+		this.map.remove();
+	}
+
+	private redraw(): void {
+		this.applyTheme();
+		this.drawLines();
+	}
+
+	private widths(): number[] {
+		const { widths } = theme();
+		return this.byMode ? widths.map((w) => Math.max(w, MODE_MIN_WIDTH)) : widths;
+	}
+
+	private drawLines(): void {
+		const widths = this.widths();
+		const offsets = this.byMode
+			? laneOffsets(
+					this.lines,
+					this.lines.map((line) => widths[line.weightClass]!),
+					LANE_GAP
+				)
+			: this.lines.map(() => 0);
+		this.map.getSource<maplibre.GeoJSONSource>('lines')?.setData({
+			type: 'FeatureCollection',
+			features: this.lines.map((line, index) => ({
+				type: 'Feature',
+				properties: {
+					index,
+					class: line.weightClass,
+					mode: modeSlot(line.mode),
+					offset: offsets[index]
+				},
+				geometry: { type: 'LineString', coordinates: line.coordinates }
+			}))
+		});
+	}
+
+	private applyTheme(): void {
+		const t = theme();
+		const widths = this.widths();
+		const colour = this.byMode
+			? ([
+					'match',
+					['get', 'mode'],
+					...t.modes.slice(0, -1).flat(),
+					t.modes.at(-1)![1]
+				] as unknown as maplibre.ExpressionSpecification)
+			: byClass(t.lines);
+		this.map.setPaintProperty('paper', 'background-color', t.paper);
+		this.map.setPaintProperty('lakes', 'fill-color', t.lake);
+		// A stronger edge keeps a pale lake visible against the paper.
+		this.map.setPaintProperty('lakes', 'fill-outline-color', t.shore);
+		this.map.setPaintProperty('rivers', 'line-color', t.shore);
+		this.map.setPaintProperty('rivers', 'line-width', [
+			'interpolate',
+			['linear'],
+			['zoom'],
+			8,
+			1,
+			14,
+			5
+		]);
+		this.map.setPaintProperty('borders', 'line-color', t.mid);
+		this.map.setPaintProperty('borders', 'line-width', 1.2);
+		this.map.setPaintProperty('borders', 'line-dasharray', [5, 3]);
+		this.map.setPaintProperty('city', 'line-color', t.mid);
+		this.map.setPaintProperty('city', 'line-width', 1);
+		this.map.setPaintProperty('city', 'line-dasharray', [1, 3]);
+		this.map.setPaintProperty('lines', 'line-color', colour);
+		this.map.setPaintProperty('lines', 'line-offset', [
+			'interpolate',
+			['linear'],
+			['zoom'],
+			10,
+			['get', 'offset'],
+			14,
+			['*', ['get', 'offset'], CLOSE_SCALE]
+		]);
+		// Thinner when the whole region is in view, heavier up close.
+		this.map.setPaintProperty('lines', 'line-width', [
+			'interpolate',
+			['linear'],
+			['zoom'],
+			10,
+			byClass(widths),
+			14,
+			byClass(widths.map((w) => w * CLOSE_SCALE))
+		]);
+		this.map.setPaintProperty('stations', 'circle-color', t.plate);
+		this.map.setPaintProperty('stations', 'circle-stroke-color', t.ink);
+		this.map.setPaintProperty('stations', 'circle-radius', [
+			'interpolate',
+			['linear'],
+			['zoom'],
+			10,
+			['interpolate', ['linear'], ['get', 'departures'], 0, 0.8, 60, 3.5],
+			14,
+			['interpolate', ['linear'], ['get', 'departures'], 0, 3, 60, 8]
+		]);
+		this.map.setPaintProperty('stations', 'circle-stroke-width', [
+			'interpolate',
+			['linear'],
+			['zoom'],
+			10,
+			0.6,
+			14,
+			1.6
+		]);
+	}
+
+	private drawLabels(): void {
+		this.labels.forEach((label) => label.remove());
+		const { clientWidth, clientHeight } = this.map.getContainer();
+		const placed = placeLabels(
+			this.dots.map((dot) => ({ ...dot, ...this.map.project([dot.lon, dot.lat]) })),
+			clientWidth,
+			clientHeight
+		);
+		this.labels = placed.map((dot) => {
+			const element = document.createElement('div');
+			element.className = 'station-label';
+			element.textContent = dot.name;
+			return new maplibre.Marker({ element, anchor: 'bottom-left', offset: [5, -3] })
+				.setLngLat([dot.lon, dot.lat])
+				.addTo(this.map);
+		});
+	}
+}

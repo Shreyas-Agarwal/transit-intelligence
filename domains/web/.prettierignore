@@ -1,0 +1,9 @@
+.svelte-kit/
+build/
+static/
+package-lock.json
+src/lib/fonts/
+# Generated from the design; reformatting its one-line paths helps nobody.
+src/lib/components/HeroNetwork.svelte
+# Written by the export step.
+src/lib/facts.json

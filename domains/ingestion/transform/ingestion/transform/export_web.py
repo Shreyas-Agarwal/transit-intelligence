@@ -1,0 +1,111 @@
+"""Browser-ready export of a graph snapshot for `domains/web` (ADR 0012).
+
+`python -m ingestion.transform.export_web --out DIR [--version V] [--facts FILE]`
+
+Writes only what the map reads: `nodes.parquet`, `edges.parquet` (with each
+line's coordinates), `weights.parquet` and `meta.json`. `--facts` writes the
+same metadata to a second file, which the site's home page is built from.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+import polars as pl
+
+from .contract import CONTRACT_VERSION
+from .paths import bronze_root, is_snapshot_dir
+from .silver_paths import SilverLayout, graph_root
+from .subset import ZurichConfig
+
+
+class ExportError(RuntimeError):
+    """The snapshot is missing, outdated or unfit to be drawn."""
+
+
+def export_web(out: Path, version: str | None = None) -> dict[str, object]:
+    """Exports `version` (default: the latest graph) into `out` and returns the
+    metadata written."""
+    layout = SilverLayout(graph_root())
+    version = version or layout.current_latest_version()
+    if version is None:
+        raise ExportError("no graph snapshot yet; run the transform first")
+    source = layout.final_dir(version)
+    if not (source / "contract.json").exists():
+        raise ExportError(f"no graph snapshot {version}")
+
+    contract = json.loads((source / "contract.json").read_text())
+    if contract["contract_version"] != CONTRACT_VERSION:
+        raise ExportError(
+            f"{version} has contract version {contract['contract_version']}, "
+            f"need {CONTRACT_VERSION}; transform it again"
+        )
+    suitability = json.loads((source / "suitability.json").read_text())
+    if suitability["network_construction"]["status"] == "unsuitable":
+        raise ExportError(f"{version} is unsuitable for network construction")
+
+    nodes = pl.read_parquet(source / "nodes.parquet").select(
+        "station_key", "station_name", "station_lon", "station_lat"
+    )
+    edges = (
+        pl.read_parquet(source / "edges.parquet")
+        .join(
+            pl.read_parquet(source / "edge_geometry.parquet").select("edge_key", "coordinates"),
+            on="edge_key",
+            how="left",
+            maintain_order="left",
+        )
+        .select("edge_key", "mode", "source_station_key", "target_station_key", "coordinates")
+    )
+    weights = pl.read_parquet(source / "edge_weights.parquet").select(
+        "edge_key", "dow", "band", "trips_per_day"
+    )
+
+    out.mkdir(parents=True, exist_ok=True)
+    for name, frame in (("nodes", nodes), ("edges", edges), ("weights", weights)):
+        frame.write_parquet(out / f"{name}.parquet")
+
+    snapshots = sorted(p.name for p in bronze_root().glob("*") if is_snapshot_dir(p))
+    meta: dict[str, object] = {
+        "snapshot": version,
+        "contract_version": contract["contract_version"],
+        "stations": nodes.height,
+        "edges": edges.height,
+        "weight_rows": weights.height,
+        "static_snapshots": len(snapshots),
+        "first_snapshot": snapshots[0] if snapshots else version,
+        "last_snapshot": snapshots[-1] if snapshots else version,
+        "region": asdict(ZurichConfig()),
+    }
+    _write_json(out / "meta.json", meta)
+    return meta
+
+
+def _write_json(path: Path, data: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m ingestion.transform.export_web")
+    parser.add_argument("--out", type=Path, required=True, help="directory for the browser files")
+    parser.add_argument("--version", help="graph snapshot to export (default: latest)")
+    parser.add_argument("--facts", type=Path, help="also write the metadata to this file")
+    args = parser.parse_args(argv)
+    try:
+        meta = export_web(args.out, args.version)
+    except ExportError as error:
+        print(error, file=sys.stderr)
+        return 1
+    if args.facts:
+        _write_json(args.facts, meta)
+    print(f"exported {meta['snapshot']}: {meta['stations']} stations, {meta['edges']} edges")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

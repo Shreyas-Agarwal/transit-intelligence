@@ -30,6 +30,7 @@ Numbers are never reused.
 | [0015](0015-transit-network-representation-and-silver-data-contract.md) | Network model and Silver data contract | Accepted |
 | [0016](0016-silver-reliability-model.md) | Silver reliability model | Accepted |
 | [0017](0017-edge-geometry.md) | Edge geometry | Accepted |
+| [0018](0018-web-application-and-map-context.md) | Web app, its dependencies and map context data | Accepted |
 
 ## Retired
 

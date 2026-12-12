@@ -155,6 +155,10 @@ uv run python -m ingestion.transform latest
 uv run python -m ingestion.transform replay
 uv run python -m ingestion.transform --version gtfs_fp2026_20260801   # one specific snapshot
 
+# Export the latest graph for the web app (domains/web). Refuses an outdated or unsuitable snapshot.
+uv run python -m ingestion.transform.export_web \
+  --out ../../web/static/data --facts ../../web/src/lib/facts.json
+
 # How did the region's timetable change between two transformed snapshots?
 uv run python -m ingestion.transform.compare gtfs_fp2026_20260801 gtfs_fp2026_20261210
 uv run python -m ingestion.transform.compare first last
