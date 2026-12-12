@@ -54,46 +54,21 @@ Transit Intelligence models a transit network as a distributed operational syste
 
 ## System Architecture
 
-Transit Intelligence is built as a modular monolith: isolated domain modules, event-driven internals, and protobuf-defined service contracts. Each module owns a clear boundary, and all cross-module communication runs through events or typed RPC contracts — never shared mutable state.
-
-This separation is what makes the system replayable: any historical state can be reconstructed by replaying the event log that produced it.
-
-### Modules
-
-| Module | Responsibility |
-| --- | --- |
-| `ingestion` | Consumes and normalizes GTFS / GTFS-RT protobuf streams |
-| `transit_state` | Maintains static timetables and live vehicle positions |
-| `graph_engine` | Maintains the temporal transit graph; serves pathfinding and propagation queries |
-| `analytics` | Computes reliability, recovery, and historical metrics |
-| `network_intelligence` | Anomaly detection and delay propagation forecasting |
-| `alerting` | Triggers alerts on anomalies and threshold violations |
-| `api_gateway` | Single entry point for routing, auth, and rate limiting |
-
-### Communication
-
-- **Asynchronous** — Delay events, position updates, and anomalies propagate through event streaming topics.
-- **Synchronous** — Operational queries (route health, graph snapshots, path calculations) are served over gRPC using protobuf contracts.
-
-A full architectural breakdown, including data flow diagrams and module boundaries, lives in [`docs/architecture/`](docs/architecture/).
-
----
+Today the platform is a local batch pipeline: a Rust downloader collects the static feed and a
+Python transform turns it into a typed network model on disk. A web front end and a real-time path
+are next. [ARCHITECTURE.md](docs/ARCHITECTURE.md) shows what is built and what is planned.
 
 ## Technology Stack
 
-| Layer | Technology |
-| --- | --- |
-| Event Streaming | Redpanda |
-| Service Communication | gRPC / Protobuf |
-| Operational Store | PostgreSQL |
-| Cache | Redis |
-| Analytical Store | DuckDB |
-| OLAP Engine | ClickHouse |
-| API | Fastify / TypeScript |
-| Frontend | React / TypeScript / Vite |
-| Observability | Prometheus, Grafana |
+| Layer | Technology | State |
+| --- | --- | --- |
+| Acquisition | Rust | In use |
+| Transformation and network model | Python, Polars, Parquet | In use |
+| Frontend | SvelteKit, TypeScript, MapLibre GL, DuckDB WASM | Planned |
+| Real-time ledger | Redpanda | Poller written, not verified |
+| Live join service | Undecided | Planned |
 
-Technology selection is recorded in the [Architecture Decision Records](docs/architecture/adr/).
+Decisions are recorded in the [Architecture Decision Records](docs/architecture/adr/README.md).
 
 ---
 
@@ -111,26 +86,25 @@ Transit Intelligence is designed for:
 
 ## Project Structure
 
-Per ADR 0013 (domain-first workspace organization), the repository is organized around bounded contexts, not languages — each domain owns its own manifests and is independently buildable/testable/lintable from within its own directory.
+Per ADR 0013 (domain-first workspace organization), the repository is organized around bounded
+contexts, not languages: each domain owns its manifests and is built and tested from its own
+directory.
 
 ```text
 transit-intelligence/
 ├── domains/
-│   ├── ingestion/      # Rust — GTFS-S/GTFS-RT acquisition (ckan, realtime, service-alerts)
-│   └── gtfs_s/         # Python — GTFS static subset pipeline (uv-managed)
-├── infrastructure/
-│   ├── docker/         # Service Dockerfiles
-│   ├── nginx/          # Gateway configuration
-│   └── monitoring/     # Prometheus, Grafana, dashboards
+│   └── ingestion/
+│       ├── extract/        # Rust: ckan (static), realtime, service-alerts
+│       └── transform/      # Python: Bronze to Silver, network model
 ├── docs/
-│   ├── architecture/   # System boundaries, contexts, data flows
-│   ├── adr/            # Architecture Decision Records
-│   ├── design/         # Component and lifecycle design documents
-│   └── development/    # Per-service setup and run instructions
-└── mise.toml           # Repository-wide toolchain version defaults
+│   ├── architecture/       # ADRs and C4 diagrams
+│   ├── design/             # How components work
+│   ├── research/           # Findings from the data
+│   ├── roadmap/            # Stage plan and sprint records
+│   └── runbooks/           # How to run things
+├── notebooks/              # Exploratory analysis
+└── mise.toml               # Toolchain versions
 ```
-
-An earlier TypeScript-based prototype (`apps/*`, shared `packages/*`) explored a frontend, REST API, and gateway; it didn't go anywhere operationally and has been removed. `network-explorer` now lives as its own separate project outside this repository.
 
 ---
 
@@ -140,14 +114,13 @@ Transit Intelligence is pre-1.0. The sections above describe the target architec
 
 | Component | Status |
 | --- | --- |
-| Ingestion service (GTFS / GTFS-RT) | Working |
-| Static dataset analysis | Complete |
-| Static dataset → temporal graph conversion | In progress |
-| Ideal-conditions simulation | Not started |
-| Live data integration onto the graph | Not started |
-| End-to-end local orchestration (`docker-compose up`) | Not yet functional |
+| Static feed download | Working |
+| Silver transform and station network with edge geometry | Working |
+| Web map | Not started |
+| Scheduled-vehicle animation | Not started |
+| Real-time ingestion and join | Poller written, not verified |
 
-Phase 1 is focused on building the temporal graph from the static dataset, validating it under simulated ideal conditions, and only then layering live GTFS-RT data on top. Until that sequence is complete, there is no single command that brings up a working end-to-end environment.
+The order of work is in the [stage plan](docs/roadmap/checkpoint-and-stages-4-7.md).
 
 This repository is public to support discussion and review of the architecture rather than to invite local deployment at this stage. The `ingestion` service can be run and inspected independently.
 
@@ -155,10 +128,9 @@ This repository is public to support discussion and review of the architecture r
 
 ## Documentation
 
-- [Architecture Overview](docs/architecture/) — system boundaries, module contracts, and data flow
-- [Architecture Decision Records](docs/architecture/adr/) — sequential record of architectural decisions
+- [ARCHITECTURE.md](docs/ARCHITECTURE.md): what is built and what is planned
+- [Architecture Decision Records](docs/architecture/adr/README.md): decisions in force, and retired ones
 - [Runbooks](docs/runbooks/) — running and inspecting individual services in their current state
-- [ARCHITECTURE.md](docs/ARCHITECTURE.md) — block diagram and communication breakdown
 - [AGENTS.md](AGENTS.md) — guidelines for human-agent coordination in this repository
 
 ### Related Engineering Projects

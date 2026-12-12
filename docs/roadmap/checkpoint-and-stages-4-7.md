@@ -53,7 +53,6 @@ decoder, Redpanda producer) but has **no tests and has never been verified**; th
 | Decision | Default in place | Notes |
 | --- | --- | --- |
 | **Geographic boundary** of "Zurich" | lat 47.32–47.46, lon 8.44–8.63 | A box cannot express the city limit and admits neighbouring municipalities; a polygon is a new data source. Part of ADR 0015. |
-| **Basemap + map library** | none | Recommended: MapLibre GL with OpenStreetMap-based tiles (free, no billing). |
 | **`feat/ingestion-v3`** (MinIO + Polaris + Iceberg) | parked | Changes how Bronze is stored; conflicts with ADR 0014's local-first design. Must be decided before Stage 7 storage. |
 | **Accept ADR 0015** | Proposed | |
 | **Operator grouping** (e.g. two *Aargau Verkehr AG* ids) | none | Deferred from profiling. |
@@ -63,7 +62,7 @@ decoder, Redpanda producer) but has **no tests and has never been verified**; th
 ## 2. Rules that apply to every stage
 
 From `AGENTS.md`: one PR per stage, never commit to `main`; **no new libraries/frameworks
-without the human's consent** (this includes React, Vite and any map library); **an ADR before
+without the human's consent** (this includes front-end packages and map libraries); **an ADR before
 any schema or data-flow change**; docs updated in the same PR; the Definition of Done is
 `make -C domains/ingestion ci` (fmt, clippy, cargo test, ruff, pyright, pytest) with zero
 issues — and Node gates wired in if a Node package is added; never weaken or delete tests.
@@ -123,8 +122,9 @@ check they don't distort lines.
 **Goal:** see the weighted network on a map in the browser.
 
 **Deliver**
-* An **ADR** choosing basemap and library, and recording consent for any new dependency set
-  (React/Vite are named in the README; MapLibre GL + OSM is the recommendation).
+* **Decided:** SvelteKit, MapLibre GL and DuckDB WASM ([ADR 0013](../architecture/adr/0013-adopt-polyglot-domain-driven-monorepo-architecture.md#amendments)); no tile basemap.
+* An **ADR** for the map package and its exact dependency list, and for the water and boundary layer
+  (data source and licence).
 * A static-export step producing browser-ready artifacts from Silver (ADR 0012: browser-local
   analytics, Parquet via DuckDB WASM, **no backend in Phase 1**).
 * Render edges with width/colour by weight and stations as nodes.

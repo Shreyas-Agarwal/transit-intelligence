@@ -197,5 +197,5 @@ handled) and the Python API equivalent (`from ingestion import transform; transf
 
 ## Related documents
 
-* [ADR 0011 — GTFS Static Preprocessing and Zurich Operational Subset Strategy](../adr/0011-gtfs-static-preprocessing-and-zurich-subset-strategy.md) — the row-count/subset figures the transform stage's validation checks are bounded against.
+* [ADR 0011 — GTFS Static Preprocessing and Zurich Operational Subset Strategy](../architecture/adr/0011-gtfs-static-preprocessing-and-zurich-subset-strategy.md) — the row-count/subset figures the transform stage's validation checks are bounded against.
 * [Design: GTFS Static Auto-Downloader & Updater](../design/gtfs-static-auto-downloader.md) — full design and rationale for the extract stage.

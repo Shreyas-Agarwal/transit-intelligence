@@ -10,22 +10,10 @@ Per ADR 0013 (domain-first workspace organization), this is a polyglot monorepo 
 
 `cd` into the domain you're working on and use its own toolchain.
 
-**`domains/ingestion`** (Rust, Cargo workspace):
+**`domains/ingestion`** (Rust and Python). One command runs every check CI runs:
 
 ```bash
-cd domains/ingestion
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets
-cargo test --workspace
-```
-
-**`domains/gtfs_s`** (Python, `uv`-managed):
-
-```bash
-cd domains/gtfs_s
-uv sync
-uv run ruff check .
-uv run pyright
+make -C domains/ingestion ci
 ```
 
 `mise.toml` at the repository root pins the default toolchain versions (Rust, Python, etc.) used across domains, plus repository governance tooling (see below).
@@ -65,7 +53,7 @@ We enforce the **Conventional Commits** specification, checked locally by the Co
 [optional body]
 ```
 
-Scopes are free-form (not restricted to a fixed list) — per ADR 0013, nothing at root should need editing just because a domain was added or renamed. A scope naming the domain or area touched (e.g. `ingestion`, `gtfs_s`, `ci`) is encouraged but not enforced beyond basic format.
+Scopes are free-form (not restricted to a fixed list) — per ADR 0013, nothing at root should need editing just because a domain was added or renamed. A scope naming the domain or area touched (e.g. `ingestion`, `transform`, `ci`) is encouraged but not enforced beyond basic format.
 
 ### Allowed Types
 

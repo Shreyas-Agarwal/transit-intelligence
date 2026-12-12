@@ -1,51 +1,42 @@
-# System Architecture Overview
+# Architecture Overview
 
-This document describes the high-level architecture, module boundaries, data-flows, and design constraints of the **Transit Intelligence** platform.
+What exists today, and what is planned next. Decisions and their reasons are in the
+[ADR index](architecture/adr/README.md).
 
-## Architectural Paradigm: Modular Monolith
-
-We adopt a modular monolith architecture organized via monorepo packages. Modules are isolated via strict boundary interfaces, communicating through shared contracts and interfaces. This maximizes local iteration speed and refactoring simplicity, while laying down simple migration paths to individual microservices if traffic requirements demand it.
-
-## System Context Diagram
+## Built
 
 ```mermaid
-graph TD
-    User([Transit Manager / Client]) -->|HTTPS / REST| Gateway[API Gateway / NGINX]
-    GTFSFeed([Open Data Swiss / GTFS-RT Zurich]) -->|Protobuf Poll 20-30s| IngestionWorker[GTFS Ingestion Worker]
-
-    Gateway -->|Forward Client| API[Core API Service / Fastify]
-
-    API -->|Write/Read Transactional| DB[(PostgreSQL Primary)]
-    API -->|Cache / Sessions| Cache[(Redis Cache)]
-
-    IngestionWorker -->|Publish Snapshots| Redpanda[(Redpanda Event Ledger)]
-    Redpanda -->|Consume Snapshots| AnalyticsWorker[Analytics/DuckDB Worker]
-    AnalyticsWorker -->|Query static schedules| DB
-    AnalyticsWorker -->|Update graph states| DuckDB[(DuckDB Analytics)]
-
-    API -->|Query Operational Graph| DuckDB
+graph LR
+    CKAN([opentransportdata.swiss<br/>static GTFS]) --> DL[ckan downloader<br/>Rust]
+    DL --> Bronze[(Bronze<br/>raw Parquet)]
+    Bronze --> TF[transform<br/>Python, Polars]
+    TF --> Silver[(Silver<br/>typed tables, station graph,<br/>edge geometry, diagnostics)]
 ```
 
-## Data Ownership & Storage Separation
+Everything runs locally as batch processes over files. There is no database server and no backend
+([ADR 0014](architecture/adr/0014-local-first-durable-state-gtfs-static-downloader.md)).
 
-### Transactional & Static Engine (PostgreSQL)
+| Part | Where | Reference |
+| --- | --- | --- |
+| Static downloader | `domains/ingestion/extract/ckan` | [DD-001](design/DD-001-gtfs-static-downloader.md) |
+| Silver transform and network model | `domains/ingestion/transform` | [README](../domains/ingestion/transform/README.md), ADRs 0015–0017 |
+| Real-time poller (not yet verified, no tests) | `domains/ingestion/extract/realtime` | [ADR 0007](architecture/adr/0007-ingest-swiss-gtfs-rt-datasets-via-30s-polling.md), [ADR 0008](architecture/adr/0008-redpanda-as-immutable-snapshot-ledger.md) |
+| Service alerts (stub) | `domains/ingestion/extract/service-alerts` | none |
 
-Acts as the source of truth for structured relational data and static transportation assets:
+## Planned
 
-- User accounts, organizations, permissions.
-- Static GTFS data (stops, routes, shapes, calendar, trips).
-- Alert definitions, configurations, and transactional states.
+```mermaid
+graph LR
+    Silver[(Silver)] --> Web[SvelteKit static site<br/>MapLibre, DuckDB WASM]
+    RT([GTFS-RT]) --> Poller[realtime poller] --> RP[(Redpanda)]
+    RP --> Join[join service<br/>language undecided]
+    Silver --> Join
+    Join -->|live updates| Web
+```
 
-### Real-Time Streaming & Analytics Engine (Redpanda + DuckDB / ClickHouse)
+The order and completion criteria are in the
+[checkpoint and stage plan](roadmap/checkpoint-and-stages-4-7.md).
 
-Live telemetry and dynamic travel times bypass standard PostgreSQL relational writes to prevent transactional locks:
+## Component diagrams
 
-- **Phase 1 (Operational Analytics):** Live GTFS-RT snapshots (Vehicle Positions, Trip Updates) are polled every 20-30 seconds, parsed, and published to **Redpanda** as normalized snapshots. The Analytics/DuckDB workers consume these snapshots to compute a _temporally variable weighted graph_ of transit networks (where routing weights like travel time vary dynamically). DuckDB functions as an embedded column store, querying static schedules from Postgres and combining them with the live state.
-- **Phase 2 (Scalability Transition):** Migrating telemetry snapshot log archiving from local DuckDB/Redpanda storage to **ClickHouse** for high-volume historical warehousing, spatial-temporal geo-queries, and ML model training.
-
-## Communication Mechanisms
-
-1. **Client to System:** REST HTTP APIs (JSON structured).
-2. **Data Ingestion:** Protobuf-encoded HTTP GTFS-RT feed polling (20-30s intervals).
-3. **Internal Storage & Processing:** In-process DuckDB queries joining PG relational tables, and **Redpanda** for decoupling ingestion from analytical calculations.
-4. **Phase 2 Decoupled Communications:** National-scale message streaming and ClickHouse integrations.
+The downloader and the poller have [C4 diagrams](architecture/c4/ingestion/README.md).
