@@ -1,6 +1,8 @@
 //! Filesystem layout under `domains/gtfs_s/raw/` — one place that knows every
 //! path convention from the design doc (§2, §5, §11), so nothing else has to
-//! hand-build paths.
+//! hand-build paths. Only staging (disposable) and control-plane (`.work/`,
+//! `.updater.lock`) paths remain here — the published data itself lives in
+//! MinIO (`crate::landing`), not under `raw_dir`.
 
 use std::path::PathBuf;
 
@@ -41,24 +43,13 @@ impl RawLayout {
     }
 
     /// Staging directory for the Parquet files converted from the CSVs above.
-    /// This is what actually gets atomically renamed into `final_dir` — the
-    /// CSV staging directory is deleted once conversion succeeds.
+    /// This is what actually gets uploaded to the MinIO landing prefix
+    /// (`crate::landing`) — the CSV staging directory is deleted once
+    /// conversion succeeds, and this directory itself is deleted once the
+    /// upload succeeds; nothing under `raw_dir` is durable storage anymore.
     pub fn staging_parquet_dir(&self, snapshot_dir_name: &str) -> PathBuf {
         self.staging_dir()
             .join(format!("{snapshot_dir_name}.parquet"))
-    }
-
-    pub fn final_dir(&self, snapshot_dir_name: &str) -> PathBuf {
-        self.raw_dir.join(snapshot_dir_name)
-    }
-
-    pub fn sidecar_path_for_dir(&self, snapshot_dir_name: &str) -> PathBuf {
-        self.final_dir(snapshot_dir_name)
-            .join(".snapshot-meta.json")
-    }
-
-    pub fn manifest_path(&self) -> PathBuf {
-        self.raw_dir.join(".manifest.json")
     }
 
     pub fn lock_path(&self) -> PathBuf {
@@ -66,30 +57,14 @@ impl RawLayout {
     }
 
     /// Durable control-plane directory: one JSON record per version tracking
-    /// *what work should happen* (see `crate::work_state`), kept separate
-    /// from the data-plane sidecars under each snapshot directory that
-    /// record what was actually published.
+    /// *what work should happen* (see `crate::work_state`). What was actually
+    /// published is tracked separately, in MinIO (`_SUCCESS` markers under
+    /// the landing prefix, see `crate::landing`) rather than under `raw_dir`.
     pub fn work_dir(&self) -> PathBuf {
         self.raw_dir.join(".work")
     }
 
     pub fn work_state_path(&self, version: &crate::domain::VersionId) -> PathBuf {
         self.work_dir().join(format!("{version}.json"))
-    }
-
-    pub fn latest_symlink_path(&self) -> PathBuf {
-        self.raw_dir.join("latest")
-    }
-
-    /// A temp path used only during the atomic symlink swap in [`crate::symlink`].
-    pub fn latest_symlink_tmp_path(&self, pid: u32) -> PathBuf {
-        self.raw_dir.join(format!(".latest.tmp.{pid}"))
-    }
-
-    /// Whether the given directory name looks like a snapshot directory rather
-    /// than one of the reserved entries (`.staging`, `.manifest.json`, `latest`,
-    /// `.updater.lock`, dotfiles in general).
-    pub fn looks_like_snapshot_dir(name: &str) -> bool {
-        !name.starts_with('.') && name != "latest"
     }
 }

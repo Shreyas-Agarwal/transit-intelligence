@@ -26,15 +26,16 @@
 //!
 //! This is the **control plane**: what work should happen. It is a separate
 //! concern from the **data plane** — what snapshot data actually exists,
-//! which remains authoritative in the filesystem sidecars
-//! (`raw/<version>/.snapshot-meta.json`, see `crate::manifest`) per DD-001
-//! §2. Nothing here changes that: a version can be marked `PUBLISHED` here
-//! and this module still has no opinion on whether the snapshot directory or
-//! sidecar actually exists — reconciling the two is Phase 2's job.
+//! which remains authoritative in MinIO's `_SUCCESS` markers under the
+//! landing prefix (see `crate::landing`). Nothing here changes that: a
+//! version can be marked `PUBLISHED` here and this module still has no
+//! opinion on whether it's actually landed — reconciling the two is Phase
+//! 2's job.
 //!
-//! Persisted as one JSON file per version under `.work/<version>.json`,
-//! mirroring the existing per-snapshot sidecar convention in
-//! `crate::manifest` rather than introducing a database.
+//! Persisted as one JSON file per version under `.work/<version>.json` — a
+//! plain per-version file, same idea as the old filesystem sidecar
+//! convention this control plane originally paired with, rather than
+//! introducing a database.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -199,18 +200,18 @@ impl VersionWork {
     }
 
     /// Forces the record to PUBLISHED regardless of its current state, to
-    /// represent an outside observation of ground truth — an installed,
-    /// sidecar-verified filesystem snapshot (`crate::manifest::scan_sidecars`)
-    /// — rather than a normal lifecycle transition reached via `start`/
-    /// `publish`.
+    /// represent an outside observation of ground truth — a version whose
+    /// `_SUCCESS` marker is present in the MinIO landing prefix
+    /// (`crate::landing::LandingStore::scan_landed_versions`) — rather than a
+    /// normal lifecycle transition reached via `start`/`publish`.
     ///
-    /// Deliberately bypasses `transition`'s validity check. The filesystem
-    /// sidecar is authoritative for what is actually published (DD-001 §2):
-    /// if it disagrees with this record's control-plane state — e.g. the
-    /// record is still QUEUED, or FAILED, or has no record at all yet
-    /// (bootstrapping control-plane state for a pre-existing snapshot) —
-    /// the filesystem wins outright, unconditionally, rather than requiring
-    /// this record to have arrived at PUBLISHED through RUNNING first.
+    /// Deliberately bypasses `transition`'s validity check. The landing
+    /// prefix is authoritative for what is actually published: if it
+    /// disagrees with this record's control-plane state — e.g. the record is
+    /// still QUEUED, or FAILED, or has no record at all yet (bootstrapping
+    /// control-plane state for a pre-existing snapshot) — it wins outright,
+    /// unconditionally, rather than requiring this record to have arrived at
+    /// PUBLISHED through RUNNING first.
     ///
     /// A no-op if already PUBLISHED (same idempotence guarantee as
     /// `publish`). Leaves `attempt` and `last_error` untouched: they

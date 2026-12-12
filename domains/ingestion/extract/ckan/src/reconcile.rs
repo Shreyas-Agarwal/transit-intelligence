@@ -19,8 +19,8 @@
 //! ```
 //!
 //! [`reconcile`] is a pure function of its inputs — the upstream resource
-//! list, the cutoff, the filesystem-authoritative installed set
-//! (`crate::manifest::scan_sidecars`), and the previously persisted work
+//! list, the cutoff, the landing-prefix-authoritative installed set
+//! (`crate::landing::LandingStore::scan_landed_versions`), and the previously persisted work
 //! states (`crate::work_state::scan_work_states`) — and returns a new work
 //! state map plus the list of versions eligible to run this pass. It does
 //! not perform any I/O itself; callers scan durable state in and persist the
@@ -38,7 +38,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 
 use crate::domain::{UpstreamResource, VersionId};
-use crate::manifest::SnapshotMeta;
+use crate::landing::LandedMeta;
 use crate::work_state::{self, VersionWork, WorkState};
 
 /// The result of one reconciliation pass. `states` is the full updated
@@ -89,7 +89,7 @@ pub struct ReconcileOutcome {
 pub fn reconcile(
     resources: &[UpstreamResource],
     cutoff_version: Option<&VersionId>,
-    installed: &BTreeMap<VersionId, SnapshotMeta>,
+    installed: &BTreeMap<VersionId, LandedMeta>,
     mut states: BTreeMap<VersionId, VersionWork>,
     now: DateTime<Utc>,
 ) -> ReconcileOutcome {
@@ -185,8 +185,8 @@ mod tests {
         }
     }
 
-    fn snapshot_meta(version: &str) -> SnapshotMeta {
-        SnapshotMeta {
+    fn landed_meta(version: &str) -> LandedMeta {
+        LandedMeta {
             version: VersionId::parse(version).unwrap(),
             source_url: format!("https://example.invalid/{version}.zip"),
             downloaded_at: now(),
@@ -194,8 +194,6 @@ mod tests {
             archive_sha256: "deadbeef".to_string(),
             publisher_last_modified: None,
             etag: None,
-            extract_path: format!("/data/bronze/static/gtfs_fp2026_{version}"),
-            status: crate::manifest::SidecarStatus::Verified,
         }
     }
 
@@ -265,7 +263,7 @@ mod tests {
         states.insert(v("20260805"), existing);
 
         let mut installed = BTreeMap::new();
-        installed.insert(v("20260805"), snapshot_meta("20260805"));
+        installed.insert(v("20260805"), landed_meta("20260805"));
 
         let outcome = reconcile(&[resource("20260805")], None, &installed, states, now());
 
@@ -385,7 +383,7 @@ mod tests {
     #[test]
     fn an_installed_filesystem_snapshot_with_no_control_record_bootstraps_as_published() {
         let mut installed = BTreeMap::new();
-        installed.insert(v("20260805"), snapshot_meta("20260805"));
+        installed.insert(v("20260805"), landed_meta("20260805"));
 
         let outcome = reconcile(
             &[resource("20260805")],
@@ -412,7 +410,7 @@ mod tests {
         states.insert(v("20260805"), existing);
 
         let mut installed = BTreeMap::new();
-        installed.insert(v("20260805"), snapshot_meta("20260805"));
+        installed.insert(v("20260805"), landed_meta("20260805"));
 
         let outcome = reconcile(&[resource("20260805")], None, &installed, states, now());
 
@@ -437,7 +435,7 @@ mod tests {
         states.insert(v("20260805"), existing);
 
         let mut installed = BTreeMap::new();
-        installed.insert(v("20260805"), snapshot_meta("20260805"));
+        installed.insert(v("20260805"), landed_meta("20260805"));
 
         let outcome = reconcile(&[resource("20260805")], None, &installed, states, now());
 

@@ -65,13 +65,12 @@
 //! | Right after Extract, during/before Validate | `extract_staging/` exists and passes the required-member check | trusted as-is; Download, Extract, and Validate are all skipped — resume straight at Convert |
 //! | During Convert | `parquet_staging/` exists but is missing a `.parquet` file for some extracted member | discarded; Convert restarts from the (already-valid) `extract_staging/` |
 //! | After Convert (staging complete, not yet published) | `parquet_staging/` fully matches what `extract_staging/` should have produced — including the case where `extract_staging/` was already cleaned up by the crashed run's own successful conversion | trusted as-is; Download through Convert are all skipped — resume straight at Publish |
-//! | After the atomic rename, before the sidecar is written | `final_dir` exists but has no sidecar | **not specially fast-pathed** — handled by Publish's pre-existing "no sidecar means not really installed, safe to overwrite" rule (unchanged since before Phase 4); redone from whatever stage `find_resume_point` identifies, then republished over the old copy. Safe because a directory without a sidecar was never considered "installed" by `crate::manifest::scan_sidecars` in the first place — DD-001's own installation invariant. See the Deviations note in the implementation log for why this wasn't also fast-pathed. |
-//! | After the sidecar is written, before the control-plane record is marked PUBLISHED | sidecar valid, filesystem shows the version installed | **already handled — no Phase 6 code needed.** `crate::reconcile::reconcile`'s `reconcile_as_published` (Phase 2) forces the control-plane record to PUBLISHED from *any* prior state once the filesystem shows a version installed; already proven for every non-PUBLISHED state by Phase 1/2's own tests. |
-//! | Before `latest` is advanced | version installed, `latest` not yet updated (or pointing at an older version) | **already handled — no Phase 6 code needed.** `pipeline::advance_latest_if_needed` recomputes the target from every installed sidecar on each run; already idempotent and re-run-safe since before Phase 4. |
-//! | After `latest` is advanced | fully complete | **already handled.** Recognized as installed and never touched again by `reconcile`. |
+//! | During Publish (landing upload) | `parquet_staging/` fully converted, but the MinIO landing prefix has no `_SUCCESS` (upload interrupted, possibly with some entity files already there) | **not specially fast-pathed, and needs none** — `find_resume_point` still resolves to `Converted`, so Publish simply re-runs: every entity file is re-uploaded (overwriting any partial ones) and `_SUCCESS` is written last, exactly as a first attempt would. `crate::landing::LandingStore::scan_landed_versions` only trusts a version once `_SUCCESS` exists, so a half-uploaded landing prefix was never "installed" to begin with — no divergent state to reconcile. |
+//! | After `_SUCCESS` is written, before the control-plane record is marked PUBLISHED | `_SUCCESS` present, landing prefix shows the version installed | **already handled — no Phase 6 code needed.** `crate::reconcile::reconcile`'s `reconcile_as_published` (Phase 2) forces the control-plane record to PUBLISHED from *any* prior state once the landing prefix shows a version installed; already proven for every non-PUBLISHED state by Phase 1/2's own tests. |
+//! | After `_SUCCESS` is written | fully complete | **already handled.** Recognized as installed (`scan_landed_versions`) and never touched again by `reconcile`. |
 //!
 //! Only the first six rows needed new logic in this phase (`find_resume_point`
-//! and the conditional stage execution in `run_stages` below); the last four
+//! and the conditional stage execution in `run_stages` below); the rest
 //! were already correct, by construction, from earlier phases — Phase 6's
 //! job for those was to confirm and document that, not to add anything.
 
@@ -84,7 +83,7 @@ use crate::archive;
 use crate::concurrency::ResourcePermits;
 use crate::domain::UpstreamResource;
 use crate::download::{self, DownloadOutcome};
-use crate::manifest::{self, SidecarStatus, SnapshotMeta};
+use crate::landing::{LandedMeta, LandingStore};
 use crate::parquet_convert;
 use crate::paths::RawLayout;
 use crate::pipeline::PipelineError;
@@ -98,7 +97,7 @@ use crate::work_state::{self, VersionWork};
 /// string, not a live error object, since the record must be serializable).
 pub struct ProcessOutcome {
     pub work: VersionWork,
-    pub meta: Result<SnapshotMeta, String>,
+    pub meta: Result<LandedMeta, String>,
 }
 
 /// Runs one version through every stage, claiming it first and recording
@@ -116,6 +115,7 @@ pub async fn process_snapshot(
     layout: &RawLayout,
     resource: &UpstreamResource,
     permits: &ResourcePermits,
+    landing: &LandingStore,
     mut work: VersionWork,
     worker_id: Option<String>,
 ) -> ProcessOutcome {
@@ -135,7 +135,7 @@ pub async fn process_snapshot(
     persist(layout, &work);
 
     // -- Stages 2-7: Download, Verify, Extract+Validate, Convert, Publish ---
-    let result = run_stages(http, layout, resource, permits).await;
+    let result = run_stages(http, layout, resource, permits, landing).await;
 
     // -- Stage 8: Complete ---------------------------------------------------
     let now = Utc::now();
@@ -329,7 +329,8 @@ async fn run_stages(
     layout: &RawLayout,
     resource: &UpstreamResource,
     permits: &ResourcePermits,
-) -> Result<SnapshotMeta, PipelineError> {
+    landing: &LandingStore,
+) -> Result<LandedMeta, PipelineError> {
     let dir_name = resource.snapshot_dir_name();
     let part_path = layout.staging_part_path(&dir_name);
     let zip_path = layout.staging_zip_path(&dir_name);
@@ -483,26 +484,16 @@ async fn run_stages(
     }
 
     // -- Stage 7: Publish -------------------------------------------------------
+    // "Publish" now means uploading every converted entity file to the MinIO
+    // landing prefix, then writing `_SUCCESS` last (crate::landing) — not a
+    // local atomic rename. Local staging is fully disposable either way: on
+    // success it's removed below: on failure it's left for `find_resume_point`
+    // to pick back up next run (Convert already succeeded, so a retry résumés
+    // straight at Publish).
     let publish_span = tracing::info_span!("publish");
     let _entered = publish_span.enter();
-    let final_dir = layout.final_dir(&dir_name);
-    if final_dir.exists() {
-        tracing::warn!(
-            dir = %final_dir.display(),
-            "overwriting pre-existing directory with no sidecar using freshly validated snapshot"
-        );
-        if let Err(e) = std::fs::remove_dir_all(&final_dir) {
-            ti_common::observability::mark_span_error(&publish_span, e.to_string());
-            return Err(e.into());
-        }
-    }
-    if let Err(e) = std::fs::rename(&parquet_staging, &final_dir) {
-        ti_common::observability::mark_span_error(&publish_span, e.to_string());
-        return Err(e.into());
-    }
-    let _ = std::fs::remove_file(&zip_path);
 
-    let meta = SnapshotMeta {
+    let meta = LandedMeta {
         version: resource.version.clone(),
         source_url: resource.download_url.clone(),
         downloaded_at,
@@ -513,13 +504,14 @@ async fn run_stages(
             .clone()
             .or(outcome.last_modified),
         etag: outcome.etag,
-        extract_path: final_dir.to_string_lossy().to_string(),
-        status: SidecarStatus::Verified,
     };
-    if let Err(e) = manifest::write_sidecar(layout, &dir_name, &meta) {
+    if let Err(e) = landing.upload_landing(&parquet_staging, &dir_name, &meta).await {
         ti_common::observability::mark_span_error(&publish_span, e.to_string());
-        return Err(e.into());
+        return Err(PipelineError::Landing(e));
     }
+
+    let _ = std::fs::remove_file(&zip_path);
+    let _ = std::fs::remove_dir_all(&parquet_staging);
 
     Ok(meta)
 }

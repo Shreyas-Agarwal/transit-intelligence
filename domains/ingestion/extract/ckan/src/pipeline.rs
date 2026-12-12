@@ -1,6 +1,5 @@
-//! Orchestrates the overall update run: recovery/consistency checks,
-//! discovery, reconciliation, bounded concurrent processing, and the
-//! post-processing bookkeeping (manifest rebuild, `latest` advancement).
+//! Orchestrates the overall update run: recovery checks, discovery,
+//! reconciliation, and bounded concurrent processing.
 //!
 //! # Architecture (implementation plan Phases 1-5)
 //!
@@ -9,7 +8,7 @@
 //!     |
 //!     v
 //! reconcile()            control-plane state (crate::reconcile, crate::work_state)
-//!     |                  vs. filesystem-installed snapshots (crate::manifest)
+//!     |                  vs. landed snapshots (crate::landing::LandingStore)
 //!     v
 //! bounded queue          crate::queue — a fixed-size worker pool consuming
 //!     |                  from a capacity-limited queue; producing more
@@ -33,28 +32,26 @@
 //! is the only thing that would ever let result-draining start. Draining
 //! concurrently is a correctness requirement, not a performance nicety.
 //!
-//! State mutation that must remain serialized — the manifest, `latest`, and
-//! the `installed` map — is still applied only in this function, after
-//! results are collected, exactly as before Phase 4. No shared mutable state
-//! is accessed by two workers at once: each worker gets its own copy of the
-//! version's control-plane record and returns the updated copy through the
-//! result channel; nothing is mutated through a shared reference.
+//! State mutation that must remain serialized — the `installed` map — is
+//! still applied only in this function, after results are collected, exactly
+//! as before Phase 4. No shared mutable state is accessed by two workers at
+//! once: each worker gets its own copy of the version's control-plane record
+//! and returns the updated copy through the result channel; nothing is
+//! mutated through a shared reference.
 //!
 //! # Correctness invariants preserved
 //!
 //! * Staging directories are version-isolated; workers never share paths.
-//! * Atomic rename (staging → final) is per-worker and targets distinct
-//!   paths — no two workers can rename to the same final dir.
-//! * `latest` is advanced to the newest *version ID*, not the first worker to
-//!   finish — completion order is irrelevant.
-//! * Failed workers clean their own staging artifacts and never create a final
-//!   snapshot directory.
+//! * Landing uploads (staging → MinIO, `crate::landing`) are per-worker and
+//!   target distinct key prefixes — no two workers can write the same
+//!   version's objects.
+//! * Failed workers clean their own staging artifacts and never write a
+//!   `_SUCCESS` marker.
 //! * The updater lock prevents two independent `ckan` *invocations* from
 //!   running concurrently; it does not serialize the independent workers inside
 //!   a single invocation.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -66,14 +63,13 @@ use crate::ckan_client::{CkanClient, CkanClientError};
 use crate::concurrency::ResourcePermits;
 use crate::domain::{UpstreamResource, VersionId};
 use crate::download::DownloadError;
+use crate::landing::{LandingError, LandingStore};
 use crate::lock::{LockError, UpdaterLock};
-use crate::manifest::{self, Manifest, SidecarStatus, SnapshotMeta};
 use crate::parquet_convert::ParquetError;
 use crate::paths::RawLayout;
 use crate::queue::{self, QueueConfig};
 use crate::reconcile;
 use crate::snapshot::{self, ProcessOutcome};
-use crate::symlink::{self, SymlinkError};
 use crate::telemetry::Metrics;
 use crate::work_state::{self, VersionWork};
 
@@ -89,17 +85,12 @@ pub enum PipelineError {
     Archive(#[from] ArchiveError),
     #[error("CSV -> Parquet conversion failed: {0}")]
     Parquet(#[from] ParquetError),
-    #[error("symlink update failed: {0}")]
-    Symlink(#[from] SymlinkError),
+    #[error("landing prefix upload failed: {0}")]
+    Landing(#[from] LandingError),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("downloaded archive fails upstream checksum verification: {0}")]
     HashMismatch(String),
-    #[error(
-        "invariant violated: `latest` symlink and manifest disagree on the current version ({0}); \
-         this indicates a bug, not a recoverable runtime state — refusing to guess which side is right"
-    )]
-    LatestMismatch(String),
     #[error("concurrent task panicked: {0}")]
     Join(#[from] tokio::task::JoinError),
 }
@@ -248,6 +239,7 @@ pub async fn run(
     layout: &RawLayout,
     ckan_client: &CkanClient,
     download_http: &reqwest::Client,
+    landing: &LandingStore,
     cutoff_version: Option<&VersionId>,
     concurrency: ConcurrencyConfig,
 ) -> Result<RunSummary, PipelineError> {
@@ -266,15 +258,11 @@ pub async fn run(
 
     clean_staging(layout)?;
 
-    let mut installed = manifest::scan_sidecars(layout);
+    let mut installed = landing.scan_landed_versions().await?;
     tracing::info!(
         installed = installed.len(),
-        "reconciled installed snapshots from sidecars"
+        "reconciled installed snapshots from the MinIO landing prefix"
     );
-
-    let startup_manifest = manifest::rebuild_manifest(&installed, &BTreeMap::new(), Utc::now());
-    manifest::write_manifest(layout, &startup_manifest)?;
-    verify_latest_consistency(layout, &startup_manifest, &installed)?;
 
     let work_states = work_state::scan_work_states(layout);
 
@@ -379,6 +367,7 @@ pub async fn run(
     let (work_queue, mut results_rx, mut workers) = {
         let http = download_http.clone();
         let layout = layout.clone();
+        let landing = landing.clone();
         let resources_by_version = Arc::clone(&resources_by_version);
         let states_snapshot = Arc::clone(&states_snapshot);
         let permits = permits.clone();
@@ -392,6 +381,7 @@ pub async fn run(
             move |(version, enqueued_at): (VersionId, Instant)| {
                 let http = http.clone();
                 let layout = layout.clone();
+                let landing = landing.clone();
                 let permits = permits.clone();
                 let resource = resources_by_version
                     .get(&version)
@@ -422,7 +412,7 @@ pub async fn run(
                     // this whole future) as errored on failure — see its Stage
                     // 8 (Complete) implementation.
                     let outcome = snapshot::process_snapshot(
-                        &http, &layout, &resource, &permits, work, worker_id,
+                        &http, &layout, &resource, &permits, &landing, work, worker_id,
                     )
                     .await;
                     metrics
@@ -477,11 +467,6 @@ pub async fn run(
     drop(processing_span); // every worker has exited; the span's work is done
     // -------------------------------------------------------------------------
 
-    advance_latest_if_needed(layout, &installed)?;
-
-    let final_manifest = manifest::rebuild_manifest(&installed, &failed_this_run, Utc::now());
-    manifest::write_manifest(layout, &final_manifest)?;
-
     let succeeded = attempted - failed_this_run.len();
     // Sum archive_size_bytes over versions newly installed this run: every
     // entry in `installed` beyond what was already there before the
@@ -535,75 +520,6 @@ fn clean_staging(layout: &RawLayout) -> Result<(), PipelineError> {
         }
     }
     Ok(())
-}
-
-/// Advances `latest` to the newest verified version, if it isn't already
-/// there. Never moves it backwards, and never moves it at all if nothing
-/// verified exists yet (design doc §7).
-fn advance_latest_if_needed(
-    layout: &RawLayout,
-    installed: &BTreeMap<VersionId, SnapshotMeta>,
-) -> Result<(), PipelineError> {
-    let Some((newest_version, newest_meta)) = installed
-        .iter()
-        .filter(|(_, meta)| meta.status == SidecarStatus::Verified)
-        .max_by_key(|(version, _)| (*version).clone())
-    else {
-        return Ok(());
-    };
-
-    let target_dir_name = dir_name_from_extract_path(&newest_meta.extract_path);
-    let current = symlink::read_latest(layout)?;
-
-    if current.as_deref() == Some(target_dir_name.as_str()) {
-        return Ok(());
-    }
-
-    tracing::info!(version = %newest_version, target = %target_dir_name, "advancing latest symlink");
-    symlink::advance_latest(layout, &target_dir_name)?;
-    Ok(())
-}
-
-/// Asserts the manifest's `latest` field and the actual symlink target agree
-/// (design doc §4, §12): a mismatch is a bug to fail loudly on, not a state to
-/// silently reconcile by guessing which side is right.
-fn verify_latest_consistency(
-    layout: &RawLayout,
-    manifest: &Manifest,
-    installed: &BTreeMap<VersionId, SnapshotMeta>,
-) -> Result<(), PipelineError> {
-    let symlink_target = symlink::read_latest(layout)?;
-
-    match (&manifest.latest, &symlink_target) {
-        (None, None) => Ok(()),
-        (None, Some(target)) => Err(PipelineError::LatestMismatch(format!(
-            "manifest has no verified versions but `latest` points at {target:?}"
-        ))),
-        (Some(version), None) => Err(PipelineError::LatestMismatch(format!(
-            "manifest latest is {version} but no `latest` symlink exists"
-        ))),
-        (Some(version), Some(target)) => {
-            let meta = installed.get(version).ok_or_else(|| {
-                PipelineError::LatestMismatch(format!(
-                    "manifest latest {version} has no installed sidecar"
-                ))
-            })?;
-            let expected_dir_name = dir_name_from_extract_path(&meta.extract_path);
-            if &expected_dir_name != target {
-                return Err(PipelineError::LatestMismatch(format!(
-                    "manifest latest is {version} (dir {expected_dir_name:?}) but `latest` points at {target:?}"
-                )));
-            }
-            Ok(())
-        }
-    }
-}
-
-fn dir_name_from_extract_path(extract_path: &str) -> String {
-    Path::new(extract_path)
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| extract_path.to_string())
 }
 
 #[cfg(test)]

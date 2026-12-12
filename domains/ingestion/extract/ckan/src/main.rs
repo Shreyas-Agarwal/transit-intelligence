@@ -47,10 +47,13 @@ async fn main() -> anyhow::Result<()> {
         cfg.credentials.clone(),
     );
 
+    let landing = ckan::landing::LandingStore::new(&cfg)?;
+
     let summary = ckan::pipeline::run(
         &layout,
         &ckan_client,
         &download_http,
+        &landing,
         cfg.cutoff_version.as_ref(),
         ConcurrencyConfig {
             max_concurrent_versions: cfg.max_concurrent_versions,

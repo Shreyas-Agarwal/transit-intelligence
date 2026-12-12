@@ -69,6 +69,21 @@ pub struct CkanConfig {
     pub api_request_timeout: Duration,
     pub download_connect_timeout: Duration,
     pub download_request_timeout: Duration,
+    /// S3-compatible endpoint (MinIO) that converted snapshots are uploaded
+    /// to — the landing prefix, not an Iceberg table; see `crate::landing`.
+    /// Overridable via `GTFS_S_S3_ENDPOINT`.
+    pub s3_endpoint: String,
+    pub s3_access_key_id: String,
+    pub s3_secret_access_key: String,
+    /// MinIO doesn't use regions, but the S3 client protocol requires a
+    /// non-empty value. Overridable via `GTFS_S_S3_REGION`.
+    pub s3_region: String,
+    /// Overridable via `GTFS_S_LANDING_BUCKET`.
+    pub landing_bucket: String,
+    /// Key prefix within `landing_bucket` that snapshots land under, e.g.
+    /// `landing/<snapshot_dir_name>/<entity>.parquet`. Overridable via
+    /// `GTFS_S_LANDING_PREFIX`.
+    pub landing_prefix: String,
 }
 
 impl CkanConfig {
@@ -128,6 +143,12 @@ impl CkanConfig {
                 "GTFS_S_DOWNLOAD_REQUEST_TIMEOUT_SECS",
                 1800,
             )?),
+            s3_endpoint: env_or("GTFS_S_S3_ENDPOINT", "http://localhost:9000"),
+            s3_access_key_id: env_or("GTFS_S_S3_ACCESS_KEY_ID", "minioadmin"),
+            s3_secret_access_key: env_or("GTFS_S_S3_SECRET_ACCESS_KEY", "minioadmin"),
+            s3_region: env_or("GTFS_S_S3_REGION", "us-east-1"),
+            landing_bucket: env_or("GTFS_S_LANDING_BUCKET", "gtfs-lake"),
+            landing_prefix: env_or("GTFS_S_LANDING_PREFIX", "landing"),
         })
     }
 }
