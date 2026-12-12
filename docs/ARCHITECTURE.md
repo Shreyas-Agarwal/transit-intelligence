@@ -11,15 +11,19 @@ graph LR
     DL --> Bronze[(Bronze<br/>raw Parquet)]
     Bronze --> TF[transform<br/>Python, Polars]
     TF --> Silver[(Silver<br/>typed tables, station graph,<br/>edge geometry, diagnostics)]
+    Silver --> Export[web export<br/>Parquet]
+    Export --> Web[SvelteKit static site<br/>MapLibre, DuckDB WASM]
 ```
 
-Everything runs locally as batch processes over files. There is no database server and no backend
+The pipeline runs locally as batch processes over files, and the site reads exported files in the
+browser. There is no database server and no backend
 ([ADR 0014](architecture/adr/0014-local-first-durable-state-gtfs-static-downloader.md)).
 
 | Part | Where | Reference |
 | --- | --- | --- |
 | Static downloader | `domains/ingestion/extract/ckan` | [DD-001](design/DD-001-gtfs-static-downloader.md) |
 | Silver transform and network model | `domains/ingestion/transform` | [README](../domains/ingestion/transform/README.md), ADRs 0015–0017 |
+| Web app | `domains/web` | [README](../domains/web/README.md) |
 | Real-time poller (not yet verified, no tests) | `domains/ingestion/extract/realtime` | [ADR 0007](architecture/adr/0007-ingest-swiss-gtfs-rt-datasets-via-30s-polling.md), [ADR 0008](architecture/adr/0008-redpanda-as-immutable-snapshot-ledger.md) |
 | Service alerts (stub) | `domains/ingestion/extract/service-alerts` | none |
 
@@ -27,7 +31,7 @@ Everything runs locally as batch processes over files. There is no database serv
 
 ```mermaid
 graph LR
-    Silver[(Silver)] --> Web[SvelteKit static site<br/>MapLibre, DuckDB WASM]
+    Silver[(Silver)] --> Web[web app]
     RT([GTFS-RT]) --> Poller[realtime poller] --> RP[(Redpanda)]
     RP --> Join[join service<br/>language undecided]
     Silver --> Join

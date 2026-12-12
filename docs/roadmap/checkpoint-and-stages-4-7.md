@@ -12,6 +12,10 @@ stands on; Stage 7 is the goal.
 
 ## 1. Where we are
 
+**Update, Stage 5 (map frontend):** in progress on `feat/map-frontend`. The home page, the network
+map with mode, time band and weekday filters, an optional colour-by-mode view and a light/dark
+switch are built in `domains/web`. Still open: the ADR, and the water and boundary layer.
+
 **Update, Stage 4 (edge geometry,
 [ADR 0017](../architecture/adr/0017-edge-geometry.md), Accepted):** merged
 (PR #30). All 4,808 edges of 2026-12-10 have a straight line; road- and

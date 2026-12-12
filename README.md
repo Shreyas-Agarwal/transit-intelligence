@@ -64,7 +64,7 @@ are next. [ARCHITECTURE.md](docs/ARCHITECTURE.md) shows what is built and what i
 | --- | --- | --- |
 | Acquisition | Rust | In use |
 | Transformation and network model | Python, Polars, Parquet | In use |
-| Frontend | SvelteKit, TypeScript, MapLibre GL, DuckDB WASM | Planned |
+| Frontend | SvelteKit, TypeScript, MapLibre GL, DuckDB WASM | In progress |
 | Real-time ledger | Redpanda | Poller written, not verified |
 | Live join service | Undecided | Planned |
 
@@ -93,9 +93,10 @@ directory.
 ```text
 transit-intelligence/
 ├── domains/
-│   └── ingestion/
-│       ├── extract/        # Rust: ckan (static), realtime, service-alerts
-│       └── transform/      # Python: Bronze to Silver, network model
+│   ├── ingestion/
+│   │   ├── extract/        # Rust: ckan (static), realtime, service-alerts
+│   │   └── transform/      # Python: Bronze to Silver, network model
+│   └── web/                # SvelteKit: home page and network map
 ├── docs/
 │   ├── architecture/       # ADRs and C4 diagrams
 │   ├── design/             # How components work
@@ -116,7 +117,7 @@ Transit Intelligence is pre-1.0. The sections above describe the target architec
 | --- | --- |
 | Static feed download | Working |
 | Silver transform and station network with edge geometry | Working |
-| Web map | Not started |
+| Web map and home page | Working locally, not deployed |
 | Scheduled-vehicle animation | Not started |
 | Real-time ingestion and join | Poller written, not verified |
 
