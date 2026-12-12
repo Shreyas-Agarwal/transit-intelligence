@@ -99,7 +99,9 @@ const DAY = 86_400_000;
 const iso = (time: number) => new Date(time).toISOString().slice(0, 10);
 
 export function weekday(date: string): string {
-	return new Intl.DateTimeFormat('en', { weekday: 'long', timeZone: 'UTC' }).format(new Date(date));
+	return new Intl.DateTimeFormat('en-GB', { weekday: 'long', timeZone: 'UTC' }).format(
+		new Date(date)
+	);
 }
 
 /**
@@ -129,8 +131,12 @@ export interface DiffSegment {
 	coordinates: [number, number][];
 	state: SegmentState;
 	names: [string, string];
-	/** Changed lines that use it. */
+	/** Lines drawn in this colour here. */
 	lines: string[];
+	/** Whether any line still runs here on the later day. */
+	served: boolean;
+	/** Where it sits beside the other colours on the same link; 0 is the middle. */
+	lane: number;
 }
 
 export interface DiffStop {
@@ -145,6 +151,8 @@ export interface Diff {
 	stops: DiffStop[];
 	/** What to zoom to: set when one line is picked out. */
 	focus: [number, number][] | null;
+	/** Whether one line is picked out, so colours mean gained and lost. */
+	picked: boolean;
 }
 
 export interface View {
@@ -164,13 +172,24 @@ interface Tally {
 	ends: [number, number];
 	old: boolean;
 	new: boolean;
-	lines: Set<string>;
+	lines: Record<SegmentState, Set<string>>;
 }
 
+const LINE_STATE: Record<Status, SegmentState> = {
+	added: 'added',
+	removed: 'removed',
+	route_changed: 'changed',
+	schedule_changed: 'changed',
+	unchanged: 'same'
+};
+
+/** Side by side order on a shared link. */
+const LANES = ['removed', 'added', 'changed'] as const;
+
 /**
- * The segments to draw. A segment is added or removed when no line at all used
- * it on the other day, and changed when a listed, changed line runs over it.
- * With a line selected, its own gains and losses are shown instead.
+ * The segments to draw. A listed line is drawn in the colour of its own status,
+ * whatever else shares the track; where statuses meet they run side by side.
+ * With a line selected, its links show what it gained, lost and kept instead.
  */
 export function buildDiff(comparison: Comparison, view: View): Diff {
 	const inMode = comparison.lines.filter((l) => view.mode === 'all' || l.mode === view.mode);
@@ -181,13 +200,13 @@ export function buildDiff(comparison: Comparison, view: View): Diff {
 		const id = ends.join(':');
 		let found = tallies.get(id);
 		if (!found) {
-			found = { ends, old: false, new: false, lines: new Set() };
+			const lines = { added: new Set(), removed: new Set(), changed: new Set(), same: new Set() };
+			found = { ends, old: false, new: false, lines: lines as Tally['lines'] };
 			tallies.set(id, found);
 		}
 		return found;
 	};
 	for (const line of inMode) {
-		const changed = line.status !== 'unchanged' && listed.has(line);
 		const groups = [
 			[line.segments_lost, true, false],
 			[line.segments_gained, false, true],
@@ -198,7 +217,7 @@ export function buildDiff(comparison: Comparison, view: View): Diff {
 				const t = tally(ends);
 				t.old ||= old;
 				t.new ||= now;
-				if (changed) t.lines.add(line.line);
+				if (listed.has(line)) t.lines[LINE_STATE[line.status]].add(line.line);
 			}
 		}
 	}
@@ -217,18 +236,30 @@ export function buildDiff(comparison: Comparison, view: View): Diff {
 		const a = comparison.stations[t.ends[0]];
 		const b = comparison.stations[t.ends[1]];
 		if (!a || !b || a.lon === null || a.lat === null || b.lon === null || b.lat === null) continue;
-		let state: SegmentState;
-		if (selected) state = own.get(id) ?? 'same';
-		else if (t.lines.size) state = !t.old ? 'added' : !t.new ? 'removed' : 'changed';
-		else state = 'same';
-		// A link that is gone, and whose lines are filtered out, is not background either.
-		if (!t.new && state === 'same' && !own.has(id)) continue;
-		const coordinates: [number, number][] = [
+		let coordinates: [number, number][] = [
 			[a.lon, a.lat],
 			[b.lon, b.lat]
 		];
-		if (own.has(id)) focus.push(...coordinates);
-		segments.push({ coordinates, state, names: [a.name, b.name], lines: [...t.lines] });
+		// One compass direction for all, so a lane keeps its side along a corridor.
+		if (b.lon - a.lon + 0.35 * (b.lat - a.lat) < 0) coordinates = coordinates.reverse();
+		const shared = { coordinates, names: [a.name, b.name] as [string, string], served: t.new };
+
+		const mine = own.get(id);
+		if (mine) {
+			focus.push(...coordinates);
+			const lines = selected ? [selected.line] : [];
+			segments.push({ ...shared, state: mine, lines, lane: 0 });
+			continue;
+		}
+		const states = selected ? [] : LANES.filter((state) => t.lines[state].size);
+		states.forEach((state, i) => {
+			const lane = i - (states.length - 1) / 2;
+			segments.push({ ...shared, state, lines: [...t.lines[state]], lane });
+		});
+		// The rest of the network, as it is on the later day.
+		if (!states.length && t.new) {
+			segments.push({ ...shared, state: 'same', lines: [], lane: 0 });
+		}
 	}
 
 	const stops: DiffStop[] = [];
@@ -246,5 +277,5 @@ export function buildDiff(comparison: Comparison, view: View): Diff {
 			}
 		}
 	}
-	return { segments, stops, focus: focus.length ? focus : null };
+	return { segments, stops, focus: focus.length ? focus : null, picked: selected !== null };
 }

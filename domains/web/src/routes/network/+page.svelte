@@ -12,6 +12,7 @@
 		type Filters
 	} from '#lib/data/filters.ts';
 	import type { Diff } from '#lib/data/comparison.ts';
+	import { formatDate } from '#lib/data/dates.ts';
 	import { loadNetwork, type Network } from '#lib/data/network.ts';
 	import { NetworkMap, type Hover } from '#lib/map/NetworkMap.ts';
 	import { buildDots, buildLines, CLASS_BREAKS, MODES, modeSlot } from '#lib/map/weights.ts';
@@ -26,12 +27,21 @@
 	let shown = $state({ stations: 0, links: 0 });
 	let error = $state('');
 
-	const SEGMENT_LABELS = {
-		added: 'New link',
-		removed: 'No longer served',
-		changed: 'On a changed line',
-		same: 'No change'
+	// The colours describe whole lines, or one line's links once it is picked.
+	const LINE_LABELS = {
+		added: 'Added line',
+		removed: 'Removed line',
+		changed: 'Changed line',
+		same: 'Other links'
 	} as const;
+	const LINK_LABELS = {
+		added: 'Gained by this line',
+		removed: 'Dropped by this line',
+		changed: 'Kept',
+		same: 'Other links'
+	} as const;
+	let picked = $state(false);
+	const segmentLabels = $derived(picked ? LINK_LABELS : LINE_LABELS);
 
 	const names = $derived(new Map(network?.stations.map((s) => [s.key, s.name])));
 	const rate = (n: number) => (n < 10 ? n.toFixed(1) : Math.round(n).toString());
@@ -58,6 +68,7 @@
 
 	const draw = (diff: Diff | null) => {
 		hover = null;
+		picked = diff?.picked ?? false;
 		void map?.showDiff(diff);
 	};
 
@@ -156,9 +167,16 @@
 				<div class="plate card">
 					{#if hover.kind === 'change'}
 						<strong>{hover.segment.names[0]} – {hover.segment.names[1]}</strong>
-						<span>{SEGMENT_LABELS[hover.segment.state]}</span>
-						{#if hover.segment.lines.length}
-							<span>Changed lines: {hover.segment.lines.join(', ')}</span>
+						<span>
+							{segmentLabels[hover.segment.state]}
+							{hover.segment.lines.length ? `: ${hover.segment.lines.join(', ')}` : ''}
+						</span>
+						{#if hover.segment.state === 'removed'}
+							<span>
+								{hover.segment.served
+									? 'Other lines still run here.'
+									: 'Nothing runs here any more.'}
+							</span>
 						{/if}
 					{:else if hover.kind === 'station'}
 						<strong>{hover.station.name}</strong>
@@ -177,7 +195,7 @@
 			{/if}
 			<div class="plate legend">
 				{#if comparing}
-					{#each Object.entries(SEGMENT_LABELS) as [state, label] (state)}
+					{#each Object.entries(segmentLabels) as [state, label] (state)}
 						<span class="key">
 							<svg width="22" height="10" aria-hidden="true">
 								<path
@@ -217,7 +235,7 @@
 					{#if network}
 						<span class="count" aria-live="polite">
 							{shown.stations.toLocaleString('en')} stations · {shown.links.toLocaleString('en')} links
-							· snapshot {network.meta.snapshot.slice(-8)}
+							· snapshot {formatDate(network.meta.snapshot)}
 						</span>
 					{/if}
 				{/if}

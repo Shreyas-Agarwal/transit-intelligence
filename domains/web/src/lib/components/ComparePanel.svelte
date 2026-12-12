@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { SvelteSet } from 'svelte/reactivity';
 
+	import DateField from '#lib/components/DateField.svelte';
 	import {
 		buildDiff,
 		clock,
@@ -19,6 +19,7 @@
 		type Status,
 		type TimetableInfo
 	} from '#lib/data/comparison.ts';
+	import { formatDate } from '#lib/data/dates.ts';
 
 	let { onDraw }: { onDraw: (diff: Diff | null) => void } = $props();
 
@@ -29,12 +30,16 @@
 	let newTimetable = $state('');
 	let mode = $state('all');
 	let selected: string | null = $state(null);
-	// Times move on most lines at a timetable change, which would bury the rest.
-	const statuses = new SvelteSet<Status>(['removed', 'added', 'route_changed']);
+	// One choice at a time. "All" leaves out times, which move on most lines at a
+	// timetable change and would bury the rest.
+	const ROUTE_CHANGES: Status[] = ['removed', 'added', 'route_changed'];
+	const CHOICES = ['all', ...ROUTE_CHANGES, 'schedule_changed'] as const;
+	let choice: (typeof CHOICES)[number] = $state('all');
 	let result = $state.raw<Comparison | null>(null);
 	let loading = $state(true);
 	let error = $state('');
 
+	const statuses = $derived(new Set<Status>(choice === 'all' ? ROUTE_CHANGES : [choice]));
 	const view = $derived({ mode, statuses, selected });
 	const lines = $derived(result ? visibleLines(result, view) : []);
 	const modes = $derived([...new Set(result?.lines.map((l) => l.mode) ?? [])].sort());
@@ -93,10 +98,13 @@
 
 	$effect(() => onDraw(result ? buildDiff(result, view) : null));
 
-	function toggle(status: Status) {
-		if (statuses.has(status)) statuses.delete(status);
-		else statuses.add(status);
+	function choose(next: (typeof CHOICES)[number]) {
+		choice = next;
+		selected = null;
 	}
+
+	const count = (of: (typeof CHOICES)[number]) =>
+		(of === 'all' ? ROUTE_CHANGES : [of]).reduce((sum, s) => sum + (counts.get(s) ?? 0), 0);
 
 	const names = (ids: number[]) => ids.map((i) => result?.stations[i]?.name ?? '').sort();
 
@@ -111,21 +119,20 @@
 	<div class="dates">
 		{#each [['Before', 'old'], ['After', 'new']] as const as [label, side] (side)}
 			{@const date = side === 'old' ? oldDate : newDate}
-			<label>
+			<div>
 				<span class="caps">{label}</span>
-				<input
-					type="date"
+				<DateField
+					{label}
+					value={date}
 					min={range.min}
 					max={range.max}
-					value={date}
-					onchange={(event) => {
-						const value = event.currentTarget.value;
+					onChange={(value) => {
 						if (side === 'old') oldDate = value;
 						else newDate = value;
 					}}
 				/>
 				<span class="faint">{date ? weekday(date) : ''}</span>
-			</label>
+			</div>
 		{/each}
 	</div>
 	{#if oldDate && newDate && weekday(oldDate) !== weekday(newDate)}
@@ -139,7 +146,7 @@
 			<select bind:value={oldTimetable}>
 				<option value="">Newest for the date</option>
 				{#each timetables as t (t.version)}
-					<option value={t.version}>{t.version.slice(-8)}</option>
+					<option value={t.version}>{formatDate(t.version)}</option>
 				{/each}
 			</select>
 		</label>
@@ -148,7 +155,7 @@
 			<select bind:value={newTimetable}>
 				<option value="">Newest for the date</option>
 				{#each timetables as t (t.version)}
-					<option value={t.version}>{t.version.slice(-8)}</option>
+					<option value={t.version}>{formatDate(t.version)}</option>
 				{/each}
 			</select>
 		</label>
@@ -164,28 +171,34 @@
 		</select>
 	</label>
 
-	<div class="chips">
-		{#each STATUSES as status (status)}
+	<div class="chips" role="group" aria-label="Which lines">
+		{#each CHOICES as option (option)}
 			<button
 				type="button"
 				class="chip"
-				aria-pressed={statuses.has(status)}
-				onclick={() => toggle(status)}
+				aria-pressed={choice === option}
+				onclick={() => choose(option)}
 			>
-				<span class="mark {status}" aria-hidden="true">{STATUS_MARKS[status]}</span>
-				{STATUS_LABELS[status]}
-				<span class="faint">{counts.get(status) ?? 0}</span>
+				{#if option !== 'all'}
+					<span class="mark {option}" aria-hidden="true">{STATUS_MARKS[option]}</span>
+				{/if}
+				{option === 'all' ? 'All route changes' : STATUS_LABELS[option]}
+				<span class="faint">{count(option)}</span>
 			</button>
 		{/each}
 	</div>
 
 	{#if error}
-		<p role="alert"><strong>No comparison.</strong> {error}</p>
+		<p role="alert">
+			<strong>No comparison.</strong>
+			{error.replace(/\d{4}-\d{2}-\d{2}/g, formatDate)}
+		</p>
 	{:else if loading}
 		<p role="status">Comparing…</p>
 	{:else if result}
 		<p class="faint" aria-live="polite">
-			{result.old.trips.toLocaleString('en')} → {result.new.trips.toLocaleString('en')} trips a day
+			{result.old.trips.toLocaleString('en')} → {result.new.trips.toLocaleString('en')} trips a day ·
+			{counts.get('unchanged') ?? 0} lines unchanged
 		</p>
 	{/if}
 
@@ -281,7 +294,8 @@
 		grid-template-columns: 1fr 1fr;
 		gap: 10px;
 	}
-	.dates label {
+	.dates > div {
+		min-width: 0;
 		display: grid;
 		gap: 2px;
 	}
@@ -292,7 +306,6 @@
 		gap: 10px;
 		min-height: 28px;
 	}
-	input,
 	select,
 	.chip {
 		border: 1px solid var(--hair);
@@ -320,8 +333,9 @@
 	.chip[aria-pressed='true'] {
 		border-color: var(--ink);
 	}
-	.chip[aria-pressed='false'] {
-		opacity: 0.55;
+	.chip[aria-pressed='true'] {
+		background: var(--band);
+		font-weight: 600;
 	}
 	/* Filled badges: a yellow glyph on a pale ground would be hard to read. */
 	.mark {

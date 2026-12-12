@@ -55,8 +55,32 @@ const states = (v: View) =>
 	Object.fromEntries(buildDiff(comparison, v).segments.map((s) => [s.names.join('-'), s.state]));
 
 describe('buildDiff', () => {
-	it('calls a link removed only when no line uses it any more', () => {
-		expect(states(view)).toEqual({ 'S0-S1': 'changed', 'S1-S2': 'changed', 'S1-S3': 'added' });
+	it('draws a line in its own colour, also on track others still use', () => {
+		const removed = {
+			...comparison,
+			lines: [
+				line('9', { status: 'removed', segments_lost: [[1, 2]] }),
+				line('5', { segments_kept: [[1, 2]] })
+			]
+		};
+		const only = { ...view, statuses: new Set(['removed'] as const) };
+		expect(buildDiff(removed, only).segments).toMatchObject([
+			{ state: 'removed', lines: ['9'], served: true }
+		]);
+	});
+
+	it('puts different statuses on one link side by side', () => {
+		const shared = {
+			...comparison,
+			lines: [
+				line('9', { status: 'removed', segments_lost: [[0, 1]] }),
+				line('4', { status: 'schedule_changed', segments_kept: [[0, 1]] })
+			]
+		};
+		expect(buildDiff(shared, view).segments.map((s) => [s.state, s.lane])).toEqual([
+			['removed', -0.5],
+			['changed', 0.5]
+		]);
 	});
 
 	it('shows a selected line’s own gains and losses', () => {
@@ -72,7 +96,7 @@ describe('buildDiff', () => {
 		]);
 	});
 
-	it('leaves the links of filtered-out lines unmarked', () => {
+	it('greys what is filtered out, and drops links no longer served', () => {
 		const none = { ...view, statuses: new Set<never>() };
 		expect(states(none)).toEqual({ 'S0-S1': 'same', 'S1-S2': 'same', 'S1-S3': 'same' });
 		expect(visibleLines(comparison, none)).toEqual([]);

@@ -192,7 +192,7 @@ export class NetworkMap {
 			type: 'FeatureCollection',
 			features: (diff?.segments ?? []).map((segment, index) => ({
 				type: 'Feature',
-				properties: { index, state: segment.state },
+				properties: { index, state: segment.state, lane: segment.lane },
 				geometry: { type: 'LineString', coordinates: segment.coordinates }
 			}))
 		});
@@ -316,6 +316,15 @@ export class NetworkMap {
 		for (const { state, width } of DIFF_LAYERS) {
 			const id = `diff-${state}`;
 			this.map.setPaintProperty(id, 'line-color', t.diff[state]);
+			this.map.setPaintProperty(id, 'line-offset', [
+				'interpolate',
+				['linear'],
+				['zoom'],
+				10,
+				['*', ['get', 'lane'], 3],
+				14,
+				['*', ['get', 'lane'], 3 * CLOSE_SCALE]
+			]);
 			this.map.setPaintProperty(id, 'line-width', [
 				'interpolate',
 				['linear'],
