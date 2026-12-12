@@ -40,6 +40,8 @@ export interface DaySummary {
 	/** Seconds from the start of the service day; can pass 24 h. */
 	first_departure: number | null;
 	last_departure: number | null;
+	/** Trips that leave the line's regular route. */
+	off_route: number;
 }
 
 export interface ComparedLine {
@@ -133,7 +135,7 @@ export interface DiffSegment {
 	names: [string, string];
 	/** Lines drawn in this colour here. */
 	lines: string[];
-	/** Whether any line still runs here on the later day. */
+	/** Whether any line still runs here regularly on the later day. */
 	served: boolean;
 	/** Where it sits beside the other colours on the same link; 0 is the middle. */
 	lane: number;

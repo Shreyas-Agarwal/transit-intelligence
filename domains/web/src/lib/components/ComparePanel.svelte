@@ -136,7 +136,10 @@
 		{/each}
 	</div>
 	{#if oldDate && newDate && weekday(oldDate) !== weekday(newDate)}
-		<p class="faint">These are different weekdays, so expect many differences.</p>
+		<p role="note">
+			<strong>{weekday(oldDate)} against {weekday(newDate)}.</strong> Each weekday has its own service,
+			so most differences here are normal. Pick the same weekday to see what really changed.
+		</p>
 	{/if}
 
 	<details>
@@ -200,6 +203,11 @@
 			{result.old.trips.toLocaleString('en')} → {result.new.trips.toLocaleString('en')} trips a day ·
 			{counts.get('unchanged') ?? 0} lines unchanged
 		</p>
+		<p class="faint">
+			{result.old.timetable === result.new.timetable
+				? `Both days are read from the timetable published ${formatDate(result.old.timetable)}.`
+				: `Timetables published ${formatDate(result.old.timetable)} and ${formatDate(result.new.timetable)}.`}
+		</p>
 	{/if}
 
 	{#if chosen}
@@ -224,6 +232,11 @@
 						<th>Last</th>
 						<td>{clock(chosen.old.last_departure)}</td>
 						<td>{clock(chosen.new.last_departure)}</td>
+					</tr>
+					<tr>
+						<th title="Trips that leave the regular route">Off route</th>
+						<td>{chosen.old.off_route}</td>
+						<td>{chosen.new.off_route}</td>
 					</tr>
 				</tbody>
 			</table>

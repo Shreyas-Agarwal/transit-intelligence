@@ -12,7 +12,7 @@ import {
 } from './comparison';
 
 function line(id: string, change: Partial<ComparedLine>): ComparedLine {
-	const day = { trips: 1, first_departure: 0, last_departure: 0 };
+	const day = { trips: 1, first_departure: 0, last_departure: 0, off_route: 0 };
 	return {
 		id,
 		mode: 'tram',

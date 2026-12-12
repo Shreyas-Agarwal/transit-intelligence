@@ -34,6 +34,7 @@ class DaySummary(BaseModel):
     trips: int
     first_departure: int | None
     last_departure: int | None
+    off_route: int
 
 
 class Line(BaseModel):
@@ -88,12 +89,13 @@ def _pick(available: list[Timetable], version: str | None, date: dt.date) -> Tim
     raise HTTPException(422, f"No timetable covers {date.isoformat()}")
 
 
-def _summary(runs: list[Run]) -> DaySummary:
+def _summary(runs: list[Run], off_route: int) -> DaySummary:
     departures = [run.departures[0] for run in runs if run.departures and run.departures[0] >= 0]
     return DaySummary(
         trips=len(runs),
         first_departure=min(departures, default=None),
         last_departure=max(departures, default=None),
+        off_route=off_route,
     )
 
 
@@ -137,8 +139,8 @@ def compare(
             line=change.line,
             operator=operators.get(operator),
             status=change.status,
-            old=_summary(change.old_runs),
-            new=_summary(change.new_runs),
+            old=_summary(change.old_runs, change.old_off_route),
+            new=_summary(change.new_runs, change.new_off_route),
             runs_removed=change.runs_removed,
             runs_added=change.runs_added,
             stations_lost=stations(change.stations_lost),

@@ -174,8 +174,8 @@
 						{#if hover.segment.state === 'removed'}
 							<span>
 								{hover.segment.served
-									? 'Other lines still run here.'
-									: 'Nothing runs here any more.'}
+									? 'Other lines still run here regularly.'
+									: 'No line runs here regularly any more.'}
 							</span>
 						{/if}
 					{:else if hover.kind === 'station'}

@@ -50,8 +50,11 @@ within a station is therefore not a change.
 Operator ids are reissued at timetable changes. A line with no match under its own id is paired
 with one of the same mode and number if they share at least half of the smaller one's stations.
 
-A line is **added**, **removed**, **route changed** (different stations or links), **times
-changed** (same route, different trips) or **unchanged**.
+A line's **regular route** is the stations and links that at least a tenth of its trips that day
+use. Without that floor, one depot run marked a line as rerouted.
+
+A line is **added**, **removed**, **route changed** (different regular route), **times changed**
+(same regular route, different trips) or **unchanged**. The map draws regular routes only.
 
 ### 5. The site reaches it under `/api`
 
@@ -62,7 +65,9 @@ The same origin as the pages, through the dev server's proxy locally.
 * The site is no longer static alone: the comparison needs a running process.
 * How both are hosted is not decided.
 * The TypeScript types repeat the API's schema by hand.
-* A single extra trip is enough to mark a line as changed; the counts show how much moved.
+* A single extra trip marks a line as times changed; the counts show how much moved.
+* A part served by about a tenth of a line's trips can cross the floor and read as a route change.
+* Stops served only occasionally are not drawn; the details count the trips that leave the route.
 * A line renumbered between two days shows as one removed and one added.
 
 ## Alternatives considered

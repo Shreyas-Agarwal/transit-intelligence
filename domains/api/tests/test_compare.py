@@ -53,6 +53,22 @@ def test_skipping_a_stop_is_a_route_change():
     assert change.segments_lost == {("A", "B"), ("B", "C")}
 
 
+def test_an_occasional_trip_does_not_change_the_route():
+    usual = [run("ABC", t, t + 1, t + 2) for t in range(20)]
+    change = one([*usual, run("ABD", 99, 100, 101)], usual)
+    assert change.status == "schedule_changed"
+    assert not change.stations_lost and not change.segments_lost
+    assert (change.old_off_route, change.new_off_route) == (1, 0)
+    assert change.runs_removed == 1
+
+
+def test_a_branch_with_a_tenth_of_the_trips_is_part_of_the_route():
+    usual = [run("ABC", t, t + 1, t + 2) for t in range(9)]
+    change = one([*usual, run("ABD", 99, 100, 101)], usual)
+    assert change.status == "route_changed"
+    assert change.stations_lost == {"D"}
+
+
 def test_reissued_operator_id_is_still_the_same_line():
     pairs = match_lines(
         {("tram", "4", "old"): [run("ABCD")]}, {("tram", "4", "new"): [run("ABCE")]}
