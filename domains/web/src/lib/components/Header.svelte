@@ -34,9 +34,6 @@
 			<a class="lnk" href="/analysis" aria-current={current === 'analysis' ? 'page' : undefined}>
 				Analysis
 			</a>
-			<a class="lnk" href="/#timetable">Timetable</a>
-			<a class="lnk" href="/#reality">Reality</a>
-			<a class="lnk" href="/#method">Method</a>
 		</nav>
 		<div class="side">
 			<a class="lnk" href="https://agarwal.systems">agarwal.systems ↗</a>
