@@ -12,6 +12,7 @@ service calendars and by feed-wide trip count otherwise.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Iterator
 
 import polars as pl
 
@@ -208,23 +209,25 @@ def validate_traversal(adj: list[list[int]], samples: int = 300) -> dict[str, in
     }
 
 
-def articulation_points(links: list[tuple[str, str]]) -> set[str]:
+def articulation_points[Station: (str, int)](links: list[tuple[Station, Station]]) -> set[Station]:
     """Stations whose removal disconnects the undirected network (Tarjan,
     iterative)."""
-    adj: dict[str, set[str]] = {}
+    adj: dict[Station, set[Station]] = {}
     for a, b in links:
         if a != b:
             adj.setdefault(a, set()).add(b)
             adj.setdefault(b, set()).add(a)
-    found: dict[str, int] = {}
-    low: dict[str, int] = {}
-    cut: set[str] = set()
+    found: dict[Station, int] = {}
+    low: dict[Station, int] = {}
+    cut: set[Station] = set()
     for root in sorted(adj):
         if root in found:
             continue
         found[root] = low[root] = len(found)
         root_children = 0
-        stack = [(root, "", iter(sorted(adj[root])))]
+        stack: list[tuple[Station, Station | None, Iterator[Station]]] = [
+            (root, None, iter(sorted(adj[root])))
+        ]
         while stack:
             v, parent, neighbours = stack[-1]
             for w in neighbours:
@@ -237,7 +240,7 @@ def articulation_points(links: list[tuple[str, str]]) -> set[str]:
                     low[v] = min(low[v], found[w])
             else:
                 stack.pop()
-                if parent:
+                if parent is not None:
                     low[parent] = min(low[parent], low[v])
                     if parent != root and low[v] >= found[parent]:
                         cut.add(parent)
