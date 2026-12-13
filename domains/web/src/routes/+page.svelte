@@ -47,7 +47,7 @@
 				>
 					<span>Zurich</span><span>Snapshot {snapshot}</span><span>
 						Contract v{facts.contract_version}
-					</span><span>Version 1.1.1</span>
+					</span><span>Version 1.2.0</span>
 				</div>
 				<h1
 					style="margin:36px 0 0;font-weight:var(--hw);font-size:clamp(40px,5.2vw,80px);line-height:1;letter-spacing:-.045em"
