@@ -2,8 +2,9 @@
 
 `python -m ingestion.transform.export_web --out DIR [--version V] [--facts FILE]`
 
-Writes only what the map reads: `nodes.parquet`, `edges.parquet` (with each
-line's coordinates), `weights.parquet` and `meta.json`. `--facts` writes the
+Writes only what the site reads: `nodes.parquet`, `edges.parquet` (with each
+line's coordinates), `weights.parquet` and `meta.json`, and for the analysis
+page `walks.parquet`, `contexts.parquet` and `cuts.parquet` (`resilience.py`). `--facts` writes the
 same metadata to a second file, which the site's home page is built from.
 """
 
@@ -19,6 +20,7 @@ import polars as pl
 
 from .contract import CONTRACT_VERSION
 from .paths import bronze_root, is_snapshot_dir
+from .resilience import cut_impacts, walk_links
 from .silver_paths import SilverLayout, graph_root
 from .subset import ZurichConfig
 
@@ -48,8 +50,19 @@ def export_web(out: Path, version: str | None = None) -> dict[str, object]:
     if suitability["network_construction"]["status"] == "unsuitable":
         raise ExportError(f"{version} is unsuitable for network construction")
 
-    nodes = pl.read_parquet(source / "nodes.parquet").select(
-        "station_key", "station_name", "station_lon", "station_lat"
+    stations = pl.read_parquet(source / "nodes.parquet")
+    nodes = stations.join(
+        pl.read_parquet(source / "node_metrics.parquet").select("station_key", "betweenness"),
+        on="station_key",
+        how="left",
+        maintain_order="left",
+    ).select(
+        "station_key",
+        "station_name",
+        "station_lon",
+        "station_lat",
+        (pl.col("geographic_scope") == "inside").fill_null(False).alias("inside"),
+        "betweenness",
     )
     edges = (
         pl.read_parquet(source / "edges.parquet")
@@ -59,14 +72,30 @@ def export_web(out: Path, version: str | None = None) -> dict[str, object]:
             how="left",
             maintain_order="left",
         )
-        .select("edge_key", "mode", "source_station_key", "target_station_key", "coordinates")
+        .select(
+            "edge_key",
+            "mode",
+            "source_station_key",
+            "target_station_key",
+            "coordinates",
+            "mean_runtime_s",
+        )
     )
     weights = pl.read_parquet(source / "edge_weights.parquet").select(
         "edge_key", "dow", "band", "trips_per_day"
     )
+    walks = walk_links(stations, pl.read_parquet(source / "transfer_edges.parquet"))
+    contexts, cuts = cut_impacts(edges, weights, walks, set(nodes.filter("inside")["station_key"]))
 
     out.mkdir(parents=True, exist_ok=True)
-    for name, frame in (("nodes", nodes), ("edges", edges), ("weights", weights)):
+    for name, frame in (
+        ("nodes", nodes),
+        ("edges", edges),
+        ("weights", weights),
+        ("walks", walks),
+        ("contexts", contexts),
+        ("cuts", cuts),
+    ):
         frame.write_parquet(out / f"{name}.parquet")
 
     snapshots = sorted(p.name for p in bronze_root().glob("*") if is_snapshot_dir(p))

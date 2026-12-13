@@ -40,6 +40,16 @@ def test_export_holds_every_station_edge_and_weight_the_map_reads(graph, tmp_pat
     assert set(edges["source_station_key"]) <= set(nodes["station_key"])
     assert weights.columns == ["edge_key", "dow", "band", "trips_per_day"]
     assert set(weights["edge_key"]) <= set(edges["edge_key"])
+    assert {"inside", "betweenness"} <= set(nodes.columns)
+    assert "mean_runtime_s" in edges.columns
+    walks = pl.read_parquet(tmp_path / "web" / "walks.parquet")
+    contexts = pl.read_parquet(tmp_path / "web" / "contexts.parquet")
+    cuts = pl.read_parquet(tmp_path / "web" / "cuts.parquet")
+    stations = set(nodes["station_key"])
+    assert set(walks["source_station_key"]) | set(walks["target_station_key"]) <= stations
+    assert contexts.height == 3 * 6 * 3
+    assert set(cuts["station_key"]) <= stations
+    assert set(cuts["cut_station_keys"].explode(empty_as_null=False)) <= stations
     assert meta["snapshot"] == VERSION and meta["static_snapshots"] == 1
     assert json.loads((tmp_path / "web" / "meta.json").read_text()) == meta
 
