@@ -229,3 +229,23 @@ process, not your desktop:
 systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0 \
   uv run python -m ingestion.transform latest
 ```
+
+## Delay cascades
+
+`uv run python -m ingestion.transform.cascade_sweep --date 2026-12-09` holds every trip at every
+stop it leaves inside the region between 07:00 and 08:00, once for 3, 5 and 8 minutes, and records
+what that does to other trips. It reads the latest static Silver snapshot and writes `runs.parquet`,
+`stations.parquet` and `summary.json` to `data/silver/cascade/<snapshot>/<date>-<hour>-<name>/`.
+
+The rules are in `ingestion/transform/cascade.py`. A late vehicle delays others in three ways:
+
+- vehicles behind it on the same stretch between two stops cannot pass it (tram, train and
+  funicular whatever the line; bus within its own line);
+- it keeps a platform that another vehicle is due at, where a platform holds as many vehicles as the
+  timetable itself ever puts there at once;
+- the next trip of its block cannot start until it has arrived.
+
+With no delay injected nothing is late. The dwell, clearance, layover and headway times are
+assumptions (`--occupancy`, `--clearance`, `--min-dwell`, `--min-layover`, `--headway`, in seconds;
+`--name` keeps the outputs apart). Track layout, junctions, signalling, passenger demand and
+dispatching are not modelled, so use the results to compare places and trips, not to predict minutes.

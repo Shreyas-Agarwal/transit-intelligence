@@ -51,6 +51,16 @@ def compare_root() -> Path:
     return repo_root / "data" / "silver" / "compare"
 
 
+def cascade_root() -> Path:
+    """`<repo_root>/data/silver/cascade` by default, overridable with
+    `GTFS_S_SILVER_CASCADE_DIR` — where delay sweeps are written."""
+    cascade_dir = os.environ.get("GTFS_S_SILVER_CASCADE_DIR")
+    if cascade_dir:
+        return Path(cascade_dir)
+    repo_root = Path(__file__).resolve().parents[5]
+    return repo_root / "data" / "silver" / "cascade"
+
+
 class SilverLayout:
     def __init__(self, root: Path | None = None) -> None:
         self.root = root or silver_root()
