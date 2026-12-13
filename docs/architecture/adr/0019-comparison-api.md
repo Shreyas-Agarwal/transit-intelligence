@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted, amended by [ADR 0020](0020-static-published-dataset.md)
 
 ## Date
 
