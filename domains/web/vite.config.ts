@@ -14,6 +14,8 @@ logger.warnOnce = (message, options) => {
 
 export default defineConfig({
 	customLogger: logger,
+	// PUBLIC_DATA_MODE picks where Compare and Run read from (ADR 0020).
+	envPrefix: ['VITE_', 'PUBLIC_'],
 	// The API (domains/api) is served from the same origin as the site.
 	server: { proxy: { '/api': 'http://127.0.0.1:8000' } },
 	plugins: [sveltekit({ adapter: adapter() })]

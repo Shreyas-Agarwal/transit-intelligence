@@ -10,14 +10,14 @@
 	],
 	"labels": {
 		"2026-08-05": "Summer",
-		"2026-12-12": "Last day of the old timetable",
-		"2026-12-13": "First day of the new timetable"
+		"2026-12-12": "Last old-timetable day",
+		"2026-12-13": "New timetable starts"
 	},
 	"pairs": [
-		{ "old": "2026-12-09", "new": "2026-12-16", "label": "Old and new timetable" },
-		{ "old": "2026-12-08", "new": "2026-12-15", "label": "Old and new timetable" },
-		{ "old": "2026-12-06", "new": "2026-12-13", "label": "Old and new timetable" },
-		{ "old": "2026-08-05", "new": "2026-12-09", "label": "Summer and December" },
+		{ "old": "2026-12-09", "new": "2026-12-16", "label": "New timetable" },
+		{ "old": "2026-12-08", "new": "2026-12-15", "label": "New timetable" },
+		{ "old": "2026-12-06", "new": "2026-12-13", "label": "New timetable" },
+		{ "old": "2026-08-05", "new": "2026-12-09", "label": "Summer break" },
 		{
 			"old": "2026-12-09",
 			"new": "2026-12-09",

@@ -27,6 +27,19 @@ uv run python -m ingestion.transform.export_web \
 
 `src/lib/facts.json` is committed: the home page is built from it.
 
+## Compare and Run without the API
+
+The public site has no server ([ADR 0020](../../docs/architecture/adr/0020-static-published-dataset.md)).
+Built with `PUBLIC_DATA_MODE=static`, Compare and Run read the files in `static/data/published/`
+and offer only the dates and pairs there. To try it, from the repository root:
+
+```bash
+mise run publish:data
+cd domains/web
+PUBLIC_DATA_MODE=static npm run build
+npm run preview
+```
+
 ## Water and borders
 
 `static/context/context.geojson` is committed and derived from OpenStreetMap (ODbL, see
