@@ -14,9 +14,8 @@ describe('pages', () => {
 		expect(robots).toContain(`Sitemap: ${SITE_URL}/sitemap.xml`);
 	});
 
-	it('gives a title only to a page drawn in the browser', () => {
-		expect(headTags('/')).not.toContain('<title>');
-		expect(headTags('/delays')).toContain('<title>Delays — Transit Intelligence</title>');
+	it('tags a page without giving it a second title', () => {
+		expect(headTags('/delays')).not.toContain('<title>');
 		expect(headTags('/delays')).toContain(`href="${SITE_URL}/delays"`);
 		expect(headTags('/nothing')).toBe('');
 	});

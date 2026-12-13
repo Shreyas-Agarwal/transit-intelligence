@@ -6,9 +6,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { check } from './check-deploy.mjs';
 
 let root;
-const add = async (file, bytes) => {
+const add = async (file, bytes, start = '') => {
 	await mkdir(dirname(join(root, file)), { recursive: true });
-	await writeFile(join(root, file), Buffer.alloc(bytes));
+	const content = Buffer.alloc(bytes);
+	content.write(start);
+	await writeFile(join(root, file), content);
 };
 
 beforeAll(async () => {
@@ -28,7 +30,7 @@ beforeAll(async () => {
 		'data/delay_trips.parquet',
 		'data/delay_stations.parquet'
 	]) {
-		await add(file, 10);
+		await add(file, 10, file.endsWith('.html') ? '<h1>' : '');
 	}
 });
 afterAll(() => rm(root, { recursive: true }));
@@ -36,6 +38,13 @@ afterAll(() => rm(root, { recursive: true }));
 describe('check', () => {
 	it('refuses a build without the published data', async () => {
 		await expect(check(root)).rejects.toThrow('data/published/index.json');
+	});
+
+	it('refuses a page built without its content', async () => {
+		await add('data/published/index.json', 10);
+		await add('delays.html', 10);
+		await expect(check(root)).rejects.toThrow('delays.html was built without its content');
+		await add('delays.html', 10, '<h1>');
 	});
 
 	it('adds up every file and refuses too many', async () => {

@@ -3,7 +3,6 @@
  * Parquet read by DuckDB in the browser (ADR 0012); a live source is added
  * here, without changing the pages.
  */
-import * as duckdb from '@duckdb/duckdb-wasm';
 import ehWorker from '@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url';
 import ehWasm from '@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url';
 
@@ -103,6 +102,8 @@ async function download(base: string, file: string): Promise<Response> {
 }
 
 export async function loadNetwork(base = '/data'): Promise<Network> {
+	// Loaded here, not at the top: its Node build fails when the pages are prerendered.
+	const duckdb = await import('@duckdb/duckdb-wasm');
 	const meta = (await (await download(base, 'meta.json')).json()) as Meta;
 	if (meta.contract_version !== CONTRACT_VERSION) {
 		throw new Error(
