@@ -256,3 +256,7 @@ each hour from 06:00 to 22:00, with delays of 10 to 30 minutes at 07:00 and 11:0
 `data/silver/cascade/<snapshot>/<date>-experiments/`: the same holds at different hours, early
 against late along a trip, how the effect grows with the delay, and where delays do the most from
 against where the lateness lands. It takes about seven minutes on three workers.
+
+When experiments exist for the snapshot, `export_web` also writes the Delays page's files:
+`delay_calls.parquet`, `delay_trips.parquet`, `delay_stations.parquet` and `delay.json` (the day of
+the latest experiments, the assumptions and the profiles).
