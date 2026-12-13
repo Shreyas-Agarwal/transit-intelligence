@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	advance,
+	nextTime,
 	DAY_SECONDS,
 	positionOf,
 	regularStops,
@@ -86,4 +87,10 @@ it('runs the clock at the chosen speed and stops at midnight', () => {
 	expect(advance(0, 1000, 60)).toBe(60);
 	expect(advance(DAY_SECONDS - 1, 1000, 60)).toBe(DAY_SECONDS);
 	expect(timeOfDay(8 * 3600 + 5 * 60 + 9.7)).toBe('08:05:09');
+});
+
+it('gives the next departure when standing, else the next arrival', () => {
+	const trip = { line: 0, headsign: '', stops: [0, 1], arrivals: [0, 100], departures: [10, 110] };
+	expect(nextTime(trip, 5, true)).toBe(10);
+	expect(nextTime(trip, 50, false)).toBe(100);
 });

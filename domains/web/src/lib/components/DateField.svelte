@@ -63,25 +63,31 @@
 	.field {
 		position: relative;
 		display: flex;
+		height: 40px;
+		box-sizing: border-box;
+		border: 1px solid var(--ink);
 	}
 	input,
 	button {
-		border: 1px solid var(--hair);
-		background: var(--plate);
+		border: 0;
+		background: transparent;
 		color: var(--ink);
 		font: inherit;
-		min-height: 28px;
+		font-size: 14px;
+		font-weight: 500;
 	}
 	input[type='text'] {
 		width: 100%;
 		min-width: 0;
-		padding: 0 6px;
+		padding: 0 0 0 12px;
 	}
+	/* A second cue besides the message the panel shows. */
 	input[aria-invalid='true'] {
-		border-color: var(--diff-removed);
+		text-decoration: underline wavy var(--accent);
 	}
 	button {
-		border-left: 0;
+		padding: 0 12px;
+		font-size: 10px;
 		cursor: pointer;
 	}
 	.picker {
@@ -90,9 +96,7 @@
 		bottom: 0;
 		width: 1px;
 		height: 1px;
-		min-height: 0;
 		padding: 0;
-		border: 0;
 		opacity: 0;
 		pointer-events: none;
 	}

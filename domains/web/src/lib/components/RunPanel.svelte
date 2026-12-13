@@ -2,14 +2,16 @@
 	import { onMount } from 'svelte';
 
 	import DateField from '#lib/components/DateField.svelte';
+	import Segmented from '#lib/components/Segmented.svelte';
 	import { isPublished, published } from '#lib/data/api.ts';
-	import { loadTimetables, type TimetableInfo } from '#lib/data/comparison.ts';
+	import { clock, loadTimetables, weekday, type TimetableInfo } from '#lib/data/comparison.ts';
 	import { formatDate } from '#lib/data/dates.ts';
 	import { dateLabel, defaultDate } from '#lib/data/published.ts';
 	import {
 		advance,
 		DAY_SECONDS,
 		loadDay,
+		nextTime,
 		positionOf,
 		REGULAR_SHARE,
 		regularStops,
@@ -22,10 +24,12 @@
 	} from '#lib/data/vehicles.ts';
 	import type { NetworkMap } from '#lib/map/NetworkMap.ts';
 	import type { VehicleLayer } from '#lib/map/VehicleLayer.ts';
+	import { MODES, modeSlot } from '#lib/map/weights.ts';
 
 	let { map }: { map: NetworkMap } = $props();
 
-	const SPEEDS = [1, 10, 60, 300, 900];
+	const SPEEDS = [1, 10, 60, 300];
+	const HOURS = Array.from({ length: 13 }, (_, i) => String(i * 2).padStart(2, '0'));
 	const SHAPES = {
 		rail: 'M3 3h8v8H3z',
 		tram: 'M7 3a4 4 0 1 0 0.01 0z',
@@ -48,6 +52,9 @@
 	let speed = $state(60);
 	let hovered: number | null = $state(null);
 	let running = $state(0);
+	let tally: { slot: string; count: number }[] = $state.raw([]);
+	let cardElement: HTMLDivElement;
+	let pin: ReturnType<NetworkMap['pin']> | undefined;
 	let error = $state('');
 	let layer = $state.raw<VehicleLayer | null>(null);
 
@@ -86,6 +93,8 @@
 	onMount(() => {
 		const drawing = map.vehicles((index) => (hovered = index));
 		layer = drawing;
+		const pinned = map.pin(cardElement);
+		pin = pinned;
 		// Starts by itself unless the system asks for less motion.
 		playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 		Promise.all([loadTimetables(), published()])
@@ -117,6 +126,8 @@
 		return () => {
 			cancelAnimationFrame(frame);
 			drawing.destroy();
+			pinned.remove();
+			void map.follow(null);
 			void map.showTracks(null);
 		};
 	});
@@ -148,25 +159,40 @@
 		}
 	});
 
-	// Vehicles go to the map directly, not through component state (ADR 0013).
+	// Held by trip, so the card follows its vehicle as others start and finish.
+	// `drawn` is not reactive, so this is read only when the pointer moves to another.
 	let drawn: Vehicle[] = [];
+	const followed = $derived(hovered === null ? null : (drawn[hovered]?.trip ?? null));
+
+	// Vehicles go to the map directly, not through component state (ADR 0013).
 	$effect(() => {
 		drawn = day ? vehiclesAt(day, trips, time) : [];
 		running = drawn.length;
+		const counts: Record<string, number> = {};
+		for (const v of drawn) {
+			const slot = modeSlot(day!.lines[v.line]!.mode);
+			counts[slot] = (counts[slot] ?? 0) + 1;
+		}
+		tally = [...MODES, 'other']
+			.filter((slot) => modes.some((m) => modeSlot(m) === slot))
+			.map((slot) => ({ slot, count: counts[slot] ?? 0 }))
+			.sort((a, b) => b.count - a.count);
+		const ringed = followed;
 		layer?.set(
 			drawn.map((v) => ({
 				lon: v.lon,
 				lat: v.lat,
 				mode: day!.lines[v.line]!.mode,
-				label: day!.lines[v.line]!.line
+				label: day!.lines[v.line]!.line,
+				followed: v.trip === ringed
 			})),
 			line !== null
 		);
 	});
+	const most = $derived(Math.max(1, ...tally.map((t) => t.count)));
 
-	// Held by trip, so the card follows its vehicle as others start and finish.
-	// `drawn` is not reactive, so this is read only when the pointer moves to another.
-	const followed = $derived(hovered === null ? null : (drawn[hovered]?.trip ?? null));
+	$effect(() => void map.follow(day && followed !== null ? tracks(day, [followed]) : null));
+
 	const card = $derived.by(() => {
 		if (!day || followed === null) return null;
 		const vehicle = positionOf(day, followed, time);
@@ -176,8 +202,14 @@
 			line: day.lines[vehicle.line]!,
 			headsign: trip.headsign,
 			next: day.stations[vehicle.next]!.name,
-			standing: vehicle.standing
+			at: clock(nextTime(trip, time, vehicle.standing)),
+			standing: vehicle.standing,
+			lon: vehicle.lon,
+			lat: vehicle.lat
 		};
+	});
+	$effect(() => {
+		if (card) pin?.move(card.lon, card.lat);
 	});
 
 	function play() {
@@ -186,194 +218,340 @@
 	}
 </script>
 
-<div class="dock">
+{#snippet shape(slot: string)}
+	<svg width="14" height="14" aria-hidden="true">
+		<path d={SHAPES[slot as keyof typeof SHAPES] ?? SHAPES.tram} />
+	</svg>
+{/snippet}
+
+<section class="sect" aria-label="Which vehicles">
+	<div class="field-group">
+		<span class="caps">Date</span>
+		{#if fixed}
+			<select class="box" aria-label="Date" bind:value={date}>
+				{#each dates as d (d)}
+					<option value={d}>{dateLabel(d, labels)}</option>
+				{/each}
+			</select>
+			<p>Curated dates from the published timetables.</p>
+		{:else}
+			<div class="date">
+				<DateField
+					label="Running"
+					value={date}
+					min={range.min}
+					max={range.max}
+					onChange={(value) => (date = value)}
+				/>
+			</div>
+			<p>{date ? weekday(date) : ''}</p>
+		{/if}
+	</div>
+	<div class="field-group">
+		<span class="caps">Mode</span>
+		<Segmented
+			label="Mode"
+			options={[
+				{ value: 'all', label: 'All' },
+				...modes.map((m) => ({ value: m, label: capital(m) }))
+			]}
+			value={mode}
+			onChange={(value) => {
+				mode = value;
+				line = null;
+			}}
+		/>
+	</div>
+	<label class="field-group">
+		<span class="caps">Line</span>
+		<select class="box" bind:value={line}>
+			<option value={null}>All lines</option>
+			{#each choices as group (group.mode)}
+				<optgroup label={capital(group.mode)}>
+					{#each group.lines as choice (choice.index)}
+						<option value={choice.index}>{choice.label}</option>
+					{/each}
+				</optgroup>
+			{/each}
+		</select>
+	</label>
+</section>
+
+<section class="sect" aria-label="Vehicles running">
+	{#if error}
+		<strong role="alert">{error.replace(/\d{4}-\d{2}-\d{2}/g, formatDate)}</strong>
+	{:else if !day}
+		<p role="status">Loading the day…</p>
+	{:else}
+		<div class="total">
+			<strong>{running.toLocaleString('en')}</strong>
+			<span>vehicles running<br />at {timeOfDay(time).slice(0, 5)}</span>
+		</div>
+		<ul>
+			{#each tally as row (row.slot)}
+				<li>
+					{@render shape(row.slot)}
+					<span class="mode">{capital(row.slot)}</span>
+					<span class="track" aria-hidden="true">
+						<span style:width="{(100 * row.count) / most}%"></span>
+					</span>
+					<span class="count">{row.count.toLocaleString('en')}</span>
+				</li>
+			{/each}
+		</ul>
+	{/if}
+</section>
+
+<!-- Placed on the map: beside its vehicle. -->
+<div class="card" bind:this={cardElement} hidden={!card}>
 	{#if card}
-		<div class="plate card">
-			<strong>
-				{capital(card.line.mode)}
-				{card.line.line}{card.headsign ? ` to ${card.headsign}` : ''}
-			</strong>
-			<span>{card.standing ? 'At' : 'Next:'} {card.next}</span>
-			<span class="faint">{card.line.operator ?? ''}</span>
+		<div class="title">
+			<span>{card.line.line} · {capital(card.line.mode)}</span>
+			<span>{timeOfDay(time).slice(0, 5)}</span>
+		</div>
+		{#if card.headsign}<div>to {card.headsign}</div>{/if}
+		<div class="next">
+			{card.standing ? `At ${card.next}, leaves` : `Next: ${card.next}`}
+			{card.at}
 		</div>
 	{/if}
-
-	<section class="plate panel" aria-label="Scheduled vehicles">
-		<div class="row">
-			<button type="button" class="control play" onclick={play} disabled={!day}>
-				{playing ? 'Pause' : 'Play'}
-			</button>
-			<output class="time">{timeOfDay(time)}</output>
-			<input
-				class="slider"
-				type="range"
-				min="0"
-				max={DAY_SECONDS}
-				step="30"
-				aria-label="Time of day"
-				aria-valuetext={timeOfDay(time)}
-				bind:value={time}
-			/>
-			<label>
-				<span class="caps">Speed</span>
-				<select class="control" bind:value={speed}>
-					{#each SPEEDS as s (s)}
-						<option value={s}>{s}×</option>
-					{/each}
-				</select>
-			</label>
-		</div>
-		<div class="row">
-			<label class="date">
-				<span class="caps">Date</span>
-				{#if fixed}
-					<select class="control" bind:value={date}>
-						{#each dates as d (d)}
-							<option value={d}>{dateLabel(d, labels)}</option>
-						{/each}
-					</select>
-				{:else}
-					<DateField
-						label="Running"
-						value={date}
-						min={range.min}
-						max={range.max}
-						onChange={(value) => (date = value)}
-					/>
-				{/if}
-			</label>
-			<label>
-				<span class="caps">Mode</span>
-				<select class="control" bind:value={mode} onchange={() => (line = null)}>
-					<option value="all">All</option>
-					{#each modes as m (m)}
-						<option value={m}>{capital(m)}</option>
-					{/each}
-				</select>
-			</label>
-			<label>
-				<span class="caps">Line</span>
-				<select class="control line" bind:value={line}>
-					<option value={null}>All lines</option>
-					{#each choices as group (group.mode)}
-						<optgroup label={capital(group.mode)}>
-							{#each group.lines as choice (choice.index)}
-								<option value={choice.index}>{choice.label}</option>
-							{/each}
-						</optgroup>
-					{/each}
-				</select>
-			</label>
-			{#if fixed}
-				<span class="faint">Curated dates from the published timetables.</span>
-			{/if}
-			<span class="faint" aria-live="off">
-				{#if error}
-					<strong role="alert">{error.replace(/\d{4}-\d{2}-\d{2}/g, formatDate)}</strong>
-				{:else if !day}
-					Loading the day…
-				{:else}
-					{running.toLocaleString('en')} vehicles running
-				{/if}
-			</span>
-			{#each Object.entries(SHAPES) as [slot, shape] (slot)}
-				{#if modes.includes(slot)}
-					<span class="key">
-						<svg width="14" height="14" aria-hidden="true">
-							<path d={shape} style="fill: var(--m-{slot})" />
-						</svg>
-						{capital(slot)}
-					</span>
-				{/if}
-			{/each}
-			<a class="lnk faint" href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a>
-		</div>
-	</section>
 </div>
 
+<!-- Placed by the page, across the foot of the map. -->
+<section class="player" aria-label="Clock">
+	<button type="button" class="play" onclick={play} disabled={!day}>
+		<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+			<path d={playing ? 'M2 0h5v18H2zM11 0h5v18h-5z' : 'M3 0l13 9-13 9z'} />
+		</svg>
+		<span class="hidden">{playing ? 'Pause' : 'Play'}</span>
+	</button>
+	<output>{timeOfDay(time)}</output>
+	<div class="timeline">
+		<input
+			type="range"
+			min="0"
+			max={DAY_SECONDS}
+			step="30"
+			aria-label="Time of day"
+			aria-valuetext={timeOfDay(time)}
+			style:--done="{(100 * time) / DAY_SECONDS}%"
+			bind:value={time}
+		/>
+		<div class="hours" aria-hidden="true">
+			{#each [...HOURS] as hour (hour)}<span>{hour}</span>{/each}
+		</div>
+	</div>
+	<div class="speed">
+		<Segmented
+			label="Speed"
+			options={SPEEDS.map((s) => ({ value: s, label: `${s}×` }))}
+			value={speed}
+			height={32}
+			onChange={(value) => (speed = value)}
+		/>
+	</div>
+</section>
+
 <style>
-	.dock {
-		position: absolute;
-		left: 16px;
-		right: 72px;
-		bottom: 16px;
-		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 8px;
-		pointer-events: none;
-	}
-	.plate {
-		background: var(--plate);
-		border: 1px solid var(--ink);
-		padding: 8px 12px;
-		font-size: 14px;
-		pointer-events: auto;
-	}
-	.card {
-		display: grid;
-		gap: 2px;
-	}
-	.panel {
-		display: grid;
-		gap: 8px;
-		width: 100%;
-		max-width: 980px;
-		box-sizing: border-box;
-	}
-	.row {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px 18px;
-	}
-	label,
-	.key {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-	}
-	.caps {
+	p {
+		margin: 6px 0 0;
 		font-size: 12px;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
-		font-weight: 500;
 		color: var(--ink3);
 	}
-	.faint {
-		color: var(--ink3);
-	}
-	.control {
-		border: 1px solid var(--hair);
-		background: var(--plate);
-		color: var(--ink);
-		font: inherit;
-		min-height: 30px;
-		cursor: pointer;
-	}
-	.play {
-		min-width: 72px;
-		border-color: var(--ink);
-		font-weight: 600;
-	}
-	.time {
-		font-size: 22px;
-		font-weight: 600;
-		min-width: 92px;
-	}
-	.slider {
-		flex: 1;
-		min-width: 160px;
-		accent-color: var(--ink);
-		cursor: pointer;
+	.field-group {
+		display: block;
 	}
 	.date {
-		max-width: 100%;
+		max-width: 180px;
 	}
-	.date select {
-		max-width: 300px;
+	.total {
+		display: flex;
+		align-items: flex-end;
+		gap: 10px;
 	}
-	.line {
-		max-width: 220px;
+	.total strong {
+		font-size: 56px;
+		font-weight: 500;
+		letter-spacing: -0.04em;
+		line-height: 1;
+	}
+	.total span {
+		font-size: 14px;
+		line-height: 1.25;
+		color: var(--ink2);
+	}
+	ul {
+		list-style: none;
+		margin: 14px 0 0;
+		padding: 0;
+	}
+	li {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 34px;
+		border-top: 1px solid var(--hair);
+		font-size: 14px;
+	}
+	li svg {
+		flex-shrink: 0;
+		fill: var(--ink);
+	}
+	.mode {
+		min-width: 44px;
+	}
+	.track {
+		flex: 1;
+		height: 6px;
+		background: var(--band);
+	}
+	.track span {
+		display: block;
+		height: 6px;
+		background: var(--ink);
+	}
+	.count {
+		min-width: 34px;
+		text-align: right;
+		font-weight: 500;
+	}
+	.card {
+		width: 214px;
+		box-sizing: border-box;
+		padding: 10px 12px;
+		background: var(--paper);
+		border: 1px solid var(--ink);
+		font-size: 13px;
+		line-height: 1.45;
+		color: var(--ink2);
+		pointer-events: none;
+	}
+	.card[hidden] {
+		display: none;
+	}
+	.title {
+		display: flex;
+		justify-content: space-between;
+		gap: 8px;
+		font-weight: 600;
+		color: var(--ink);
+	}
+	.next {
+		margin-top: 6px;
+		padding-top: 6px;
+		border-top: 1px solid var(--hair);
+	}
+	.player {
+		position: absolute;
+		left: 404px;
+		right: 24px;
+		bottom: 40px;
+		display: flex;
+		align-items: center;
+		gap: 20px;
+		box-sizing: border-box;
+		min-height: 84px;
+		padding: 12px 20px;
+		background: var(--paper);
+		border: 1px solid var(--ink);
+		z-index: 2;
+	}
+	.play {
+		flex-shrink: 0;
+		display: grid;
+		place-content: center;
+		width: 44px;
+		height: 44px;
+		border: 0;
+		background: var(--ink);
+		fill: var(--on-ink);
+		cursor: pointer;
+	}
+	.hidden {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+	output {
+		min-width: 128px;
+		font-size: 30px;
+		font-weight: 500;
+		letter-spacing: -0.02em;
+	}
+	.timeline {
+		flex: 1;
+		min-width: 0;
+	}
+	input {
+		appearance: none;
+		display: block;
+		width: 100%;
+		height: 20px;
+		margin: 0;
+		background: transparent;
+		cursor: pointer;
+	}
+	input::-webkit-slider-runnable-track {
+		height: 2px;
+		background: linear-gradient(to right, var(--ink) var(--done), var(--hair) var(--done));
+	}
+	input::-webkit-slider-thumb {
+		appearance: none;
+		width: 10px;
+		height: 10px;
+		margin-top: -4px;
+		background: var(--ink);
+	}
+	input::-moz-range-track {
+		height: 2px;
+		background: var(--hair);
+	}
+	input::-moz-range-progress {
+		height: 2px;
+		background: var(--ink);
+	}
+	input::-moz-range-thumb {
+		width: 10px;
+		height: 10px;
+		border: 0;
+		border-radius: 0;
+		background: var(--ink);
+	}
+	/* Twelve steps of two hours, each number centred on its tick. */
+	.hours {
+		display: flex;
+		justify-content: space-between;
+		font-size: 10px;
+		color: var(--ink3);
+	}
+	.hours span {
+		width: 14px;
+		text-align: center;
+	}
+	.speed {
+		width: 200px;
+		flex-shrink: 0;
+	}
+	@media (max-width: 1100px) {
+		.player {
+			flex-wrap: wrap;
+			gap: 10px 16px;
+		}
+		.timeline {
+			flex-basis: 100%;
+			order: 1;
+		}
+	}
+	/* The map is above the rail here; the player sits on the map's foot. */
+	@media (max-width: 800px) {
+		.player {
+			left: 12px;
+			right: 12px;
+			bottom: auto;
+			top: calc(65dvh - 46px);
+			transform: translateY(-100%);
+		}
 	}
 </style>

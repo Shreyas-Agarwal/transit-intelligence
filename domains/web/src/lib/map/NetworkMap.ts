@@ -16,6 +16,13 @@ import { laneOffsets, MODES, modeSlot, type Dot, type Line } from './weights';
 
 maplibre.setWorkerUrl(workerUrl);
 
+/** What can be switched off in every view. */
+export interface Layers {
+	water: boolean;
+	border: boolean;
+	labels: boolean;
+}
+
 export type Hover =
 	| { kind: 'line'; line: Line }
 	| { kind: 'station'; station: Dot }
@@ -27,12 +34,17 @@ const MODE_MIN_WIDTH = 1.4;
 const LANE_GAP = 1;
 const CLOSE_SCALE = 2.2;
 
-/** Drawn in this order, so what was removed stays visible on top. */
+/**
+ * Drawn in this order, so what was removed stays visible on top. Ink is a line
+ * that came or went, the accent one that changed; dashes and width tell them
+ * apart without the colour.
+ */
 const DIFF_LAYERS = [
-	{ state: 'same', width: 1 },
-	{ state: 'changed', width: 2.6 },
-	{ state: 'added', width: 3.4 },
-	{ state: 'removed', width: 3 }
+	{ state: 'same', width: 1, dash: null },
+	{ state: 'retimed', width: 1.3, dash: [1, 1.6] },
+	{ state: 'changed', width: 2.4, dash: null },
+	{ state: 'added', width: 3.8, dash: null },
+	{ state: 'removed', width: 2.2, dash: [2.6, 1.8] }
 ] as const;
 const DIFF_IDS = DIFF_LAYERS.map((layer) => `diff-${layer.state}`);
 const NETWORK_IDS = ['lines', 'stations'];
@@ -52,9 +64,10 @@ function theme() {
 		mid: value('--mid'),
 		diff: {
 			same: value('--w1'),
-			changed: value('--diff-changed'),
-			added: value('--diff-added'),
-			removed: value('--diff-removed')
+			retimed: value('--accent'),
+			changed: value('--accent'),
+			added: value('--ink'),
+			removed: value('--ink')
 		},
 		lines: [0, 1, 2, 3].map((i) => value(`--w${i}`)),
 		widths: [0, 1, 2, 3].map((i) => Number(value(`--sw${i}`))),
@@ -81,6 +94,8 @@ export class NetworkMap {
 	private ready: Promise<void>;
 	private loaded = false;
 	private byMode = false;
+	private shown: Layers = { water: true, border: true, labels: true };
+	private badges: maplibre.Marker[] = [];
 	private diff: Diff | null = null;
 	private running = false;
 	/** The picked line's stops, which are then the only places named. */
@@ -106,6 +121,7 @@ export class NetworkMap {
 					tracks: { type: 'geojson', data: empty },
 					route: { type: 'geojson', data: empty },
 					routeStops: { type: 'geojson', data: empty },
+					follow: { type: 'geojson', data: empty },
 					changedStops: { type: 'geojson', data: empty }
 				},
 				layers: [
@@ -118,14 +134,15 @@ export class NetworkMap {
 					{ id: 'stations', type: 'circle', source: 'stations' },
 					{ id: 'tracks', type: 'line', source: 'tracks' },
 					{ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round' } },
+					{ id: 'follow', type: 'line', source: 'follow', layout: { 'line-cap': 'round' } },
 					{ id: 'route-stops', type: 'circle', source: 'routeStops' },
-					...DIFF_LAYERS.map(({ state }) => ({
+					...DIFF_LAYERS.map(({ state, dash }) => ({
 						id: `diff-${state}`,
 						type: 'line' as const,
 						source: 'diff',
 						filter: ['==', ['get', 'state'], state] as maplibre.FilterSpecification,
 						// Round caps would close the gaps of the dashes.
-						layout: { 'line-cap': state === 'removed' ? ('butt' as const) : ('round' as const) }
+						layout: { 'line-cap': dash ? ('butt' as const) : ('round' as const) }
 					})),
 					{ id: 'changed-stops', type: 'circle', source: 'changedStops' }
 				]
@@ -139,7 +156,7 @@ export class NetworkMap {
 			pitchWithRotate: false
 		});
 		this.map.touchZoomRotate.disableRotation();
-		this.map.addControl(new maplibre.NavigationControl({ showCompass: false }), 'bottom-right');
+		this.map.addControl(new maplibre.NavigationControl({ showCompass: false }), 'top-right');
 		this.map.addControl(new maplibre.ScaleControl(), 'bottom-right');
 
 		this.ready = new Promise((resolve) => this.map.once('load', () => resolve()));
@@ -172,7 +189,10 @@ export class NetworkMap {
 			if (feature.layer.id === 'stations') onHover(station ? { kind: 'station', station } : null);
 			else onHover(line ? { kind: 'line', line } : null);
 		});
-		this.map.on('moveend', () => this.drawLabels());
+		this.map.on('moveend', () => {
+			this.drawLabels();
+			this.drawBadges();
+		});
 	}
 
 	async show(lines: Line[], dots: Dot[]): Promise<void> {
@@ -216,13 +236,43 @@ export class NetworkMap {
 		if (zoomTo) {
 			const bounds = new maplibre.LngLatBounds();
 			zoomTo.forEach((point) => bounds.extend(point));
-			// Room on the left for the panel that lists the lines.
-			const wide = this.map.getContainer().clientWidth > 800;
-			this.map.fitBounds(bounds, {
-				padding: { top: 80, bottom: 80, right: 80, left: wide ? 440 : 40 },
-				maxZoom: 13.5
-			});
+			this.map.fitBounds(bounds, { padding: 80, maxZoom: 13.5 });
 		}
+		this.drawLabels();
+		this.drawBadges();
+	}
+
+	/** One vehicle's own trip in heavy ink; `null` removes it. */
+	async follow(track: [number, number][][] | null): Promise<void> {
+		await this.ready;
+		this.map.getSource<maplibre.GeoJSONSource>('follow')?.setData({
+			type: 'FeatureCollection',
+			features: (track ?? []).map((coordinates) => ({
+				type: 'Feature',
+				properties: {},
+				geometry: { type: 'LineString', coordinates }
+			}))
+		});
+	}
+
+	/** Keeps an element above a place while the map moves. */
+	pin(element: HTMLElement): { move(lon: number, lat: number): void; remove(): void } {
+		const marker = new maplibre.Marker({ element, anchor: 'bottom-left', offset: [18, -10] });
+		let added = false;
+		return {
+			move: (lon, lat) => {
+				marker.setLngLat([lon, lat]);
+				if (!added) marker.addTo(this.map);
+				added = true;
+			},
+			remove: () => void marker.remove()
+		};
+	}
+
+	setLayers(layers: Layers): void {
+		this.shown = { ...layers };
+		if (!this.loaded) return;
+		this.showContext();
 		this.drawLabels();
 	}
 
@@ -293,6 +343,18 @@ export class NetworkMap {
 		show(TRACK_IDS, this.running);
 	}
 
+	private showContext(): void {
+		const { water, border } = this.shown;
+		for (const [id, visible] of [
+			['lakes', water],
+			['rivers', water],
+			['borders', border],
+			['city', border]
+		] as const) {
+			this.map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
+		}
+	}
+
 	/** Colour lines by mode and separate the modes that share a link. */
 	setByMode(byMode: boolean): void {
 		this.byMode = byMode;
@@ -306,6 +368,7 @@ export class NetworkMap {
 
 	private redraw(): void {
 		this.applyTheme();
+		this.showContext();
 		this.drawLines();
 	}
 
@@ -344,6 +407,8 @@ export class NetworkMap {
 		this.map.setPaintProperty('tracks', 'line-width', 1);
 		this.map.setPaintProperty('route', 'line-color', t.lines[2]!);
 		this.map.setPaintProperty('route', 'line-width', 3);
+		this.map.setPaintProperty('follow', 'line-color', t.ink);
+		this.map.setPaintProperty('follow', 'line-width', 3.5);
 		this.map.setPaintProperty('route-stops', 'circle-radius', 3);
 		this.map.setPaintProperty('route-stops', 'circle-color', t.plate);
 		this.map.setPaintProperty('route-stops', 'circle-stroke-color', t.ink);
@@ -397,8 +462,9 @@ export class NetworkMap {
 			14,
 			byClass(widths.map((w) => w * CLOSE_SCALE))
 		]);
-		for (const { state, width } of DIFF_LAYERS) {
+		for (const { state, width, dash } of DIFF_LAYERS) {
 			const id = `diff-${state}`;
+			if (dash) this.map.setPaintProperty(id, 'line-dasharray', [...dash]);
 			this.map.setPaintProperty(id, 'line-color', t.diff[state]);
 			this.map.setPaintProperty(id, 'line-offset', [
 				'interpolate',
@@ -419,13 +485,12 @@ export class NetworkMap {
 				width * CLOSE_SCALE
 			]);
 		}
-		this.map.setPaintProperty('diff-removed', 'line-dasharray', [1.6, 1]);
 		this.map.setPaintProperty('changed-stops', 'circle-radius', 5);
 		this.map.setPaintProperty('changed-stops', 'circle-color', [
 			'match',
 			['get', 'state'],
 			'added',
-			t.diff.added,
+			t.ink,
 			t.plate
 		]);
 		this.map.setPaintProperty('changed-stops', 'circle-stroke-color', [
@@ -433,7 +498,7 @@ export class NetworkMap {
 			['get', 'state'],
 			'added',
 			t.plate,
-			t.diff.removed
+			t.ink
 		]);
 		this.map.setPaintProperty('changed-stops', 'circle-stroke-width', 2);
 		this.map.setPaintProperty('stations', 'circle-color', t.plate);
@@ -458,8 +523,31 @@ export class NetworkMap {
 		]);
 	}
 
+	private drawBadges(): void {
+		this.badges.forEach((badge) => badge.remove());
+		const { clientWidth, clientHeight } = this.map.getContainer();
+		const placed = placeLabels(
+			(this.diff?.badges ?? []).map((b) => ({
+				...b,
+				name: b.line,
+				...this.map.project([b.lon, b.lat])
+			})),
+			clientWidth,
+			clientHeight,
+			40,
+			{ x: 40, y: 22 }
+		);
+		this.badges = placed.map((badge) => {
+			const element = document.createElement('div');
+			element.className = `line-badge ${badge.state}`;
+			element.textContent = badge.name;
+			return new maplibre.Marker({ element }).setLngLat([badge.lon, badge.lat]).addTo(this.map);
+		});
+	}
+
 	private drawLabels(): void {
 		this.labels.forEach((label) => label.remove());
+		if (!this.shown.labels) return;
 		const { clientWidth, clientHeight } = this.map.getContainer();
 		const named: { name: string; lon: number; lat: number }[] = this.diff
 			? this.diff.stops

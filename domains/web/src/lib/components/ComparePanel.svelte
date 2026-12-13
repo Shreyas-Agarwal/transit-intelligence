@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 
 	import DateField from '#lib/components/DateField.svelte';
+	import Segmented from '#lib/components/Segmented.svelte';
 	import { isPublished, published, type PublishedPair } from '#lib/data/api.ts';
 	import {
 		buildDiff,
@@ -10,7 +11,6 @@
 		loadComparison,
 		loadTimetables,
 		STATUS_LABELS,
-		STATUS_MARKS,
 		STATUSES,
 		visibleLines,
 		weekday,
@@ -35,11 +35,11 @@
 	let pairs: PublishedPair[] = $state.raw([]);
 	let mode = $state('all');
 	let selected: string | null = $state(null);
-	// One choice at a time. "All" leaves out times, which move on most lines at a
-	// timetable change and would bury the rest.
+	// One choice at a time, picked from the counters. "All" leaves out times, which
+	// move on most lines at a timetable change and would bury the rest.
 	const ROUTE_CHANGES: Status[] = ['removed', 'added', 'route_changed'];
-	const CHOICES = ['all', ...ROUTE_CHANGES, 'schedule_changed'] as const;
-	let choice: (typeof CHOICES)[number] = $state('all');
+	const COUNTERS: Status[] = ['added', 'removed', 'route_changed', 'schedule_changed'];
+	let choice: Status | 'all' = $state('all');
 	let result = $state.raw<Comparison | null>(null);
 	let loading = $state(true);
 	let error = $state('');
@@ -118,13 +118,13 @@
 		selected = null;
 	}
 
-	function choose(next: (typeof CHOICES)[number]) {
-		choice = next;
+	// A second click on the picked counter goes back to all route changes.
+	function choose(next: Status) {
+		choice = choice === next ? 'all' : next;
 		selected = null;
 	}
 
-	const count = (of: (typeof CHOICES)[number]) =>
-		(of === 'all' ? ROUTE_CHANGES : [of]).reduce((sum, s) => sum + (counts.get(s) ?? 0), 0);
+	const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 	const names = (ids: number[]) => ids.map((i) => result?.stations[i]?.name ?? '').sort();
 
@@ -135,17 +135,23 @@
 	}
 </script>
 
-<aside class="panel" aria-label="Timetable comparison">
+{#snippet swatch(status: Status, length: number)}
+	<svg class="swatch {status}" width={length} height="12" aria-hidden="true">
+		<path d="M0 6H{length}" />
+	</svg>
+{/snippet}
+
+<section class="sect" aria-label="Which days">
 	{#if fixed}
-		<label class="pair">
+		<label class="field-group">
 			<span class="caps">Comparison</span>
-			<select onchange={(event) => show(event.currentTarget.selectedIndex)}>
+			<select class="box pair" onchange={(event) => show(event.currentTarget.selectedIndex)}>
 				{#each pairs as pair (pair.file)}
 					<option>{pairLabel(pair)}</option>
 				{/each}
 			</select>
-			<span class="faint">Curated dates from the published timetables.</span>
 		</label>
+		<p class="small">Curated dates from the published timetables.</p>
 	{:else}
 		<div class="dates">
 			{#each [['Before', 'old'], ['After', 'new']] as const as [label, side] (side)}
@@ -162,265 +168,336 @@
 							else newDate = value;
 						}}
 					/>
-					<span class="faint">{date ? weekday(date) : ''}</span>
+					<span class="small">{date ? weekday(date) : ''}</span>
 				</div>
 			{/each}
 		</div>
-		<details>
-			<summary>Published timetable</summary>
-			<label class="row">
-				<span class="caps">Before</span>
-				<select bind:value={oldTimetable}>
-					<option value="">Newest for the date</option>
-					{#each timetables as t (t.version)}
-						<option value={t.version}>{formatDate(t.version)}</option>
-					{/each}
-				</select>
-			</label>
-			<label class="row">
-				<span class="caps">After</span>
-				<select bind:value={newTimetable}>
-					<option value="">Newest for the date</option>
-					{#each timetables as t (t.version)}
-						<option value={t.version}>{formatDate(t.version)}</option>
-					{/each}
-				</select>
-			</label>
-		</details>
+	{/if}
+	{#if result && !loading}
+		{@const read =
+			result.old.timetable === result.new.timetable
+				? `Both days read from the timetable published ${formatDate(result.old.timetable)}`
+				: `Timetables published ${formatDate(result.old.timetable)} and ${formatDate(result.new.timetable)}`}
+		{#if fixed}
+			<p class="small">{read}.</p>
+		{:else}
+			<details>
+				<summary>{read}</summary>
+				{#each [['Before', 'old'], ['After', 'new']] as const as [label, side] (side)}
+					<label class="field-group">
+						<span class="caps">{label} read from</span>
+						<select
+							class="box"
+							value={side === 'old' ? oldTimetable : newTimetable}
+							onchange={(event) => {
+								if (side === 'old') oldTimetable = event.currentTarget.value;
+								else newTimetable = event.currentTarget.value;
+							}}
+						>
+							<option value="">Newest for the date</option>
+							{#each timetables as t (t.version)}
+								<option value={t.version}>{formatDate(t.version)}</option>
+							{/each}
+						</select>
+					</label>
+				{/each}
+			</details>
+		{/if}
 	{/if}
 	{#if oldDate && newDate && weekday(oldDate) !== weekday(newDate)}
-		<p role="note">
+		<p class="small" role="note">
 			<strong>{weekday(oldDate)} against {weekday(newDate)}.</strong> Each weekday has its own service,
 			so most differences here are normal. Pick the same weekday to see what really changed.
 		</p>
 	{/if}
+</section>
 
-	<label class="row">
+<section class="sect" aria-label="What changed">
+	<div class="field-group">
 		<span class="caps">Mode</span>
-		<select bind:value={mode}>
-			<option value="all">All</option>
-			{#each modes as m (m)}
-				<option value={m}>{m[0]?.toUpperCase()}{m.slice(1)}</option>
-			{/each}
-		</select>
-	</label>
-
-	<div class="chips" role="group" aria-label="Which lines">
-		{#each CHOICES as option (option)}
-			<button
-				type="button"
-				class="chip"
-				aria-pressed={choice === option}
-				onclick={() => choose(option)}
-			>
-				{#if option !== 'all'}
-					<span class="mark {option}" aria-hidden="true">{STATUS_MARKS[option]}</span>
-				{/if}
-				{option === 'all' ? 'All route changes' : STATUS_LABELS[option]}
-				<span class="faint">{count(option)}</span>
+		<Segmented
+			label="Mode"
+			options={[
+				{ value: 'all', label: 'All' },
+				...modes.map((m) => ({ value: m, label: capital(m) }))
+			]}
+			value={mode}
+			onChange={(value) => (mode = value)}
+		/>
+	</div>
+	<div class="counters" role="group" aria-label="Which lines">
+		{#each COUNTERS as status (status)}
+			<button type="button" aria-pressed={choice === status} onclick={() => choose(status)}>
+				<span>{STATUS_LABELS[status]}</span>
+				<span class="figure">
+					<strong>{counts.get(status) ?? 0}</strong>
+					{@render swatch(status, 40)}
+				</span>
 			</button>
 		{/each}
 	</div>
-
 	{#if error}
 		<p role="alert">
 			<strong>No comparison.</strong>
 			{error.replace(/\d{4}-\d{2}-\d{2}/g, formatDate)}
 		</p>
 	{:else if loading}
-		<p role="status">Comparing…</p>
+		<p class="small" role="status">Comparing…</p>
 	{:else if result}
-		<p class="faint" aria-live="polite">
+		<p class="small" aria-live="polite">
 			{result.old.trips.toLocaleString('en')} → {result.new.trips.toLocaleString('en')} trips a day ·
 			{counts.get('unchanged') ?? 0} lines unchanged
 		</p>
-		<p class="faint">
-			{result.old.timetable === result.new.timetable
-				? `Both days are read from the timetable published ${formatDate(result.old.timetable)}.`
-				: `Timetables published ${formatDate(result.old.timetable)} and ${formatDate(result.new.timetable)}.`}
-		</p>
 	{/if}
+</section>
 
-	{#if chosen}
-		<section class="detail">
-			<div class="row">
-				<strong>{chosen.mode} {chosen.line}</strong>
-				<button type="button" class="chip" onclick={() => (selected = null)}>Show all</button>
+<section class="sect list" aria-label="Lines">
+	<div class="head">
+		<span class="caps">Lines</span>
+		<span class="note">
+			{choice === 'all' ? 'All route changes' : STATUS_LABELS[choice]} · {lines.length}
+		</span>
+	</div>
+	<div class="scroll">
+		{#if chosen}
+			<div class="detail">
+				<div class="head">
+					<strong>{capital(chosen.mode)} {chosen.line}</strong>
+					<button type="button" class="all" onclick={() => (selected = null)}>Show all</button>
+				</div>
+				<span class="note">{chosen.operator ?? 'Unknown operator'}</span>
+				<table>
+					<thead>
+						<tr><th></th><th>Before</th><th>After</th></tr>
+					</thead>
+					<tbody>
+						<tr><th>Trips</th><td>{chosen.old.trips}</td><td>{chosen.new.trips}</td></tr>
+						<tr>
+							<th>First</th>
+							<td>{clock(chosen.old.first_departure)}</td>
+							<td>{clock(chosen.new.first_departure)}</td>
+						</tr>
+						<tr>
+							<th>Last</th>
+							<td>{clock(chosen.old.last_departure)}</td>
+							<td>{clock(chosen.new.last_departure)}</td>
+						</tr>
+						<tr>
+							<th title="Trips that leave the regular route">Off route</th>
+							<td>{chosen.old.off_route}</td>
+							<td>{chosen.new.off_route}</td>
+						</tr>
+					</tbody>
+				</table>
+				<span class="note">
+					{chosen.runs_removed} trips no longer run as before, {chosen.runs_added} are new or altered.
+				</span>
+				{#each [['Stops gained', chosen.stations_gained], ['Stops lost', chosen.stations_lost]] as const as [title, ids] (title)}
+					{#if ids.length && chosen.status !== 'added' && chosen.status !== 'removed'}
+						<span class="caps">{title} ({ids.length})</span>
+						<span>{names(ids).join(' · ')}</span>
+					{/if}
+				{/each}
 			</div>
-			<span class="faint">{chosen.operator ?? 'Unknown operator'}</span>
-			<table>
-				<thead>
-					<tr><th></th><th>Before</th><th>After</th></tr>
-				</thead>
-				<tbody>
-					<tr><th>Trips</th><td>{chosen.old.trips}</td><td>{chosen.new.trips}</td></tr>
-					<tr>
-						<th>First</th>
-						<td>{clock(chosen.old.first_departure)}</td>
-						<td>{clock(chosen.new.first_departure)}</td>
-					</tr>
-					<tr>
-						<th>Last</th>
-						<td>{clock(chosen.old.last_departure)}</td>
-						<td>{clock(chosen.new.last_departure)}</td>
-					</tr>
-					<tr>
-						<th title="Trips that leave the regular route">Off route</th>
-						<td>{chosen.old.off_route}</td>
-						<td>{chosen.new.off_route}</td>
-					</tr>
-				</tbody>
-			</table>
-			<span class="faint">
-				{chosen.runs_removed} trips no longer run as before, {chosen.runs_added} are new or altered.
-			</span>
-			{#each [['Stops gained', chosen.stations_gained], ['Stops lost', chosen.stations_lost]] as const as [title, ids] (title)}
-				{#if ids.length && chosen.status !== 'added' && chosen.status !== 'removed'}
-					<span class="caps">{title} ({ids.length})</span>
-					<span>{names(ids).join(' · ')}</span>
-				{/if}
+		{/if}
+		<ul>
+			{#each lines as line (line.id)}
+				<li>
+					<button
+						type="button"
+						aria-pressed={selected === line.id}
+						onclick={() => (selected = selected === line.id ? null : line.id)}
+					>
+						{@render swatch(line.status, 28)}
+						<span class="hidden">{STATUS_LABELS[line.status]}</span>
+						<strong>{line.line}</strong>
+						<span>{line.mode}</span>
+						<span class="trips">{brief(line)}</span>
+					</button>
+				</li>
 			{/each}
-		</section>
-	{/if}
-
-	<ul>
-		{#each lines as line (line.id)}
-			<li>
-				<button
-					type="button"
-					class="line"
-					aria-pressed={selected === line.id}
-					onclick={() => (selected = selected === line.id ? null : line.id)}
-				>
-					<span class="mark {line.status}" title={STATUS_LABELS[line.status]}>
-						{STATUS_MARKS[line.status]}
-					</span>
-					<span><strong>{line.line}</strong> <span class="faint">{line.mode}</span></span>
-					<span class="faint">{brief(line)}</span>
-				</button>
-			</li>
-		{/each}
-	</ul>
-</aside>
+		</ul>
+	</div>
+</section>
 
 <style>
-	.panel {
-		position: absolute;
-		top: 68px;
-		left: 16px;
-		bottom: 16px;
-		width: min(390px, calc(100% - 32px));
-		box-sizing: border-box;
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-		overflow-y: auto;
-		background: var(--plate);
-		border: 1px solid var(--ink);
-		padding: 12px;
-		font-size: 14px;
+	/* The longest labels need the room. */
+	select.pair {
+		padding: 0 26px 0 8px;
+		font-size: 12.5px;
+		letter-spacing: -0.01em;
 	}
 	p {
-		margin: 0;
+		margin: 12px 0 0;
 	}
-	.caps {
+	.small {
+		font-size: 13px;
+		color: var(--ink2);
+	}
+	.note {
 		font-size: 12px;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
-		font-weight: 500;
-		color: var(--ink3);
-	}
-	.faint {
 		color: var(--ink3);
 	}
 	.dates {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
-		gap: 10px;
+		gap: 12px;
 	}
 	.dates > div {
 		min-width: 0;
 		display: grid;
-		gap: 2px;
+		gap: 6px;
+		align-content: start;
 	}
-	.pair {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		gap: 2px;
+	.dates .small {
+		font-size: 12px;
+		color: var(--ink3);
 	}
-	.pair select {
-		width: 100%;
-		font-size: 13px;
+	details {
+		margin-top: 12px;
 	}
-	.row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 10px;
-		min-height: 28px;
-	}
-	select,
-	.chip {
-		border: 1px solid var(--hair);
-		background: var(--plate);
-		color: var(--ink);
-		font: inherit;
-		min-height: 28px;
-	}
-	select,
-	.chip,
 	summary {
+		font-size: 13px;
+		color: var(--ink2);
 		cursor: pointer;
 	}
-	.chips {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
+	details label {
+		display: block;
+		margin-top: 10px;
 	}
-	.chip {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		padding: 0 8px;
+	.counters {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 8px;
+		margin-top: 12px;
 	}
-	.chip[aria-pressed='true'] {
+	button {
+		border: 0;
+		background: transparent;
+		color: var(--ink);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.counters button {
+		padding: 10px 12px;
+		border: 1px solid var(--hair);
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--ink2);
+	}
+	/* A heavier frame, not only a tint. */
+	.counters button[aria-pressed='true'] {
 		border-color: var(--ink);
-	}
-	.chip[aria-pressed='true'] {
+		box-shadow: inset 0 0 0 1px var(--ink);
 		background: var(--band);
-		font-weight: 600;
 	}
-	/* Filled badges: a yellow glyph on a pale ground would be hard to read. */
-	.mark {
-		display: inline-block;
-		width: 16px;
-		height: 16px;
-		line-height: 16px;
-		text-align: center;
-		font-weight: 700;
+	.figure {
+		display: flex;
+		align-items: flex-end;
+		justify-content: space-between;
+		margin-top: 8px;
+	}
+	.figure strong {
+		font-size: 26px;
+		font-weight: 500;
+		letter-spacing: -0.02em;
+		line-height: 1;
+		color: var(--ink);
+	}
+	/* The same strokes as on the map. */
+	.swatch {
+		flex-shrink: 0;
+		stroke: var(--ink);
 	}
 	.added {
-		background: var(--diff-added);
-		color: #0a0a0a;
+		stroke-width: 4;
 	}
 	.removed {
-		background: var(--diff-removed);
-		color: #fff;
+		stroke-width: 2;
+		stroke-dasharray: 6 3;
 	}
-	.route_changed,
+	.route_changed {
+		stroke: var(--accent);
+		stroke-width: 2.5;
+	}
 	.schedule_changed {
-		background: var(--diff-changed);
-		color: #0a0a0a;
+		stroke: var(--accent);
+		stroke-width: 1.5;
+		stroke-dasharray: 2 2;
 	}
 	.unchanged {
-		color: var(--ink3);
+		stroke: var(--w1);
+		stroke-width: 1;
+	}
+	.list {
+		display: flex;
+		flex: 1 0 240px;
+		flex-direction: column;
+		min-height: 0;
+	}
+	.head {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 12px;
+	}
+	.scroll {
+		flex: 1;
+		min-height: 0;
+		margin-top: 8px;
+		overflow-y: auto;
+	}
+	ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	li button {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		width: 100%;
+		min-height: 32px;
+		padding: 0;
+		border-top: 1px solid var(--hair);
+		font-size: 14px;
+	}
+	li button strong {
+		min-width: 34px;
+		font-weight: 600;
+	}
+	li button span {
+		color: var(--ink2);
+	}
+	li button .trips {
+		margin-left: auto;
+		white-space: nowrap;
+	}
+	li button:hover,
+	li button[aria-pressed='true'] {
+		background: var(--band);
+	}
+	.hidden {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
 	}
 	.detail {
 		display: grid;
 		gap: 4px;
-		border-top: 1px solid var(--ink);
-		border-bottom: 1px solid var(--ink);
-		padding: 8px 0;
+		margin-bottom: 10px;
+		padding: 10px 12px;
+		border: 1px solid var(--ink);
+		font-size: 13px;
+	}
+	.all {
+		padding: 0;
+		font-size: 12px;
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 	table {
 		border-collapse: collapse;
@@ -433,29 +510,5 @@
 	td,
 	th {
 		padding: 1px 16px 1px 0;
-	}
-	ul {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		flex-shrink: 0;
-	}
-	.line {
-		display: grid;
-		grid-template-columns: 16px 1fr auto;
-		gap: 8px;
-		width: 100%;
-		padding: 5px 4px;
-		border: 0;
-		border-bottom: 1px solid var(--hair);
-		background: transparent;
-		color: var(--ink);
-		font: inherit;
-		text-align: left;
-		cursor: pointer;
-	}
-	.line:hover,
-	.line[aria-pressed='true'] {
-		background: var(--band);
 	}
 </style>

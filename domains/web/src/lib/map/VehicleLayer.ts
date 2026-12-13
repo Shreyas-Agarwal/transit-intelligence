@@ -12,6 +12,8 @@ export interface Marker {
 	mode: string;
 	/** Written beside the vehicle when there is room to read it. */
 	label: string;
+	/** Ringed, as the one the card describes. */
+	followed?: boolean;
 }
 
 type Slot = (typeof MODES)[number] | 'other';
@@ -122,10 +124,22 @@ export class VehicleLayer {
 		});
 		context.lineWidth = 1.5;
 		context.strokeStyle = value('--paper');
-		for (const [slot, path] of paths) {
-			context.fillStyle = value(`--m-${slot}`);
+		// All ink: the shape says the mode.
+		context.fillStyle = value('--ink');
+		for (const path of paths.values()) {
 			context.stroke(path);
 			context.fill(path);
+		}
+
+		const ringed = this.markers.findIndex((marker) => marker.followed);
+		if (ringed >= 0) {
+			const { x, y } = this.screen[ringed]!;
+			context.strokeStyle = value('--ink');
+			context.lineWidth = 1.6;
+			context.beginPath();
+			context.arc(x, y, radius + 7, 0, Math.PI * 2);
+			context.stroke();
+			context.strokeStyle = value('--paper');
 		}
 
 		if (!this.alwaysLabel && this.map.getZoom() < LABEL_ZOOM) return;
