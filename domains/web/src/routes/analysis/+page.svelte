@@ -17,6 +17,7 @@
 	} from '#lib/analysis/view.ts';
 	import BandBars from '#lib/components/BandBars.svelte';
 	import Header from '#lib/components/Header.svelte';
+	import PageIntro from '#lib/components/PageIntro.svelte';
 	import Scatter from '#lib/components/Scatter.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import { formatDate } from '#lib/data/dates.ts';
@@ -374,6 +375,7 @@
 	<Header compact current="analysis" />
 	<main>
 		<aside class="rail" aria-label="Analysis">
+			<PageIntro path="/analysis" />
 			<div class="tabs">
 				<Segmented
 					label="View"

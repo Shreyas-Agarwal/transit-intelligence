@@ -14,9 +14,15 @@ describe('pages', () => {
 		expect(robots).toContain(`Sitemap: ${SITE_URL}/sitemap.xml`);
 	});
 
-	it('gives a title only to a page drawn in the browser', () => {
-		expect(headTags('/')).not.toContain('<title>');
-		expect(headTags('/delays')).toContain('<title>Delays — Transit Intelligence</title>');
+	it('gives every page the share image, as a large card', () => {
+		for (const { path } of PAGES) {
+			expect(headTags(path)).toContain(`property="og:image" content="${SITE_URL}/og.png"`);
+			expect(headTags(path)).toContain('name="twitter:card" content="summary_large_image"');
+		}
+	});
+
+	it('tags a page without giving it a second title', () => {
+		expect(headTags('/delays')).not.toContain('<title>');
 		expect(headTags('/delays')).toContain(`href="${SITE_URL}/delays"`);
 		expect(headTags('/nothing')).toBe('');
 	});

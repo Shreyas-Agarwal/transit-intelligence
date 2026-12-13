@@ -236,6 +236,10 @@ systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0 \
 closures cut others off (`resilience.py`). The rules are in
 [network resilience](../../../docs/design/network-resilience.md).
 
+The home page quotes a few of these results from `facts.json`: the weekday weak points with walks up
+to 250 m (`weak_points`) and, when delay experiments exist, how often a 5 or 8 minute hold makes no
+other trip late (`holds`).
+
 ## Delay cascades
 
 `uv run python -m ingestion.transform.cascade_sweep --date 2026-12-09` holds every trip at every

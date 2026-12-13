@@ -7,7 +7,8 @@ line's coordinates), `weights.parquet` and `meta.json`, and for the analysis
 page `walks.parquet`, `contexts.parquet` and `cuts.parquet` (`resilience.py`). The delay
 page's files (`cascade_export.py`) are written too once `cascade_experiments` has
 run for the snapshot. `--facts` writes the
-same metadata to a second file, which the site's home page is built from.
+same metadata, with the few findings the home page quotes, to a second file,
+which that page is built from.
 """
 
 from __future__ import annotations
@@ -24,13 +25,43 @@ from .cascade_export import FILES as DELAY_FILES
 from .cascade_export import export_delays, latest_experiments
 from .contract import CONTRACT_VERSION
 from .paths import bronze_root, is_snapshot_dir
-from .resilience import cut_impacts, walk_links
+from .resilience import ALL_DAY, cut_impacts, walk_links
 from .silver_paths import SilverLayout, cascade_root, graph_root, silver_root
 from .subset import ZurichConfig
+
+# The cases the home page quotes: weak points on weekdays with walks up to this
+# far, and how often holds of these lengths make no other trip late.
+QUOTED_WALK_M = 250
+QUOTED_HOLDS_S = (300, 480)
 
 
 class ExportError(RuntimeError):
     """The snapshot is missing, outdated or unfit to be drawn."""
+
+
+def _weak_points(contexts: pl.DataFrame) -> dict[str, object]:
+    row = contexts.filter(
+        (pl.col("day") == "weekdays")
+        & (pl.col("band") == ALL_DAY)
+        & (pl.col("walk_m") == QUOTED_WALK_M)
+    ).row(0, named=True)
+    return {
+        "walk_m": QUOTED_WALK_M,
+        "stations_cut": row["station_cuts"],
+        "stations": row["stations"],
+    }
+
+
+def _holds(delay_file: Path) -> dict[str, object]:
+    profiles = json.loads(delay_file.read_text())["profiles"]
+    return {
+        "hour": profiles["duration_hour"],
+        "reaching_nobody": [
+            {"minutes": row["delay_s"] // 60, "share": round(row["share_reaching_nobody"], 4)}
+            for row in profiles["duration"]
+            if row["delay_s"] in QUOTED_HOLDS_S
+        ],
+    }
 
 
 def export_web(out: Path, version: str | None = None) -> dict[str, object]:
@@ -113,6 +144,7 @@ def export_web(out: Path, version: str | None = None) -> dict[str, object]:
         "first_snapshot": snapshots[0] if snapshots else version,
         "last_snapshot": snapshots[-1] if snapshots else version,
         "region": asdict(ZurichConfig()),
+        "weak_points": _weak_points(contexts),
     }
     experiments = latest_experiments(cascade_root(), version)
     # Never leave the files of another day or snapshot beside these.
@@ -120,6 +152,7 @@ def export_web(out: Path, version: str | None = None) -> dict[str, object]:
         (out / name).unlink(missing_ok=True)
     if experiments is not None:
         meta["delay_date"] = export_delays(out, silver_root() / version, experiments)
+        meta["holds"] = _holds(out / "delay.json")
     _write_json(out / "meta.json", meta)
     return meta
 

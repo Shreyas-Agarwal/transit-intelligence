@@ -4,6 +4,7 @@
 
 	import Bars from '#lib/components/Bars.svelte';
 	import Header from '#lib/components/Header.svelte';
+	import PageIntro from '#lib/components/PageIntro.svelte';
 	import ProfileMap from '#lib/components/ProfileMap.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import { formatDate } from '#lib/data/dates.ts';
@@ -390,6 +391,7 @@
 	<Header compact current="delays" />
 	<main>
 		<aside class="rail" aria-label="Delays">
+			<PageIntro path="/delays" />
 			<div class="tabs">
 				<Segmented
 					label="View"

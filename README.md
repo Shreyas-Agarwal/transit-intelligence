@@ -2,7 +2,7 @@
 
 Real-time observability and operational analytics for public transportation networks.
 
-> **Version 1.1.1**, live at [transit.agarwal.systems](https://transit.agarwal.systems). Phase 1 is delivered: the download, the network model, the map, the timetable comparer and the scheduled-vehicle animation run end to end on one machine. A network weak-point analysis and a delay cascade simulation have been added since. See [Running Locally](#running-locally) and [Development Status](#development-status).
+> **Version 1.2.0**, live at [transit.agarwal.systems](https://transit.agarwal.systems). Phase 1 is delivered: the download, the network model, the map, the timetable comparer and the scheduled-vehicle animation run end to end on one machine. A network weak-point analysis and a delay cascade simulation have been added since. See [Running Locally](#running-locally) and [Development Status](#development-status).
 
 Transit Intelligence models a transit network as a temporal graph driven by immutable event streams, exposing how delays, congestion, and instability propagate across the network as they happen.
 
@@ -152,7 +152,7 @@ uploaded from the machine that holds the data: `mise run publish`. See
 
 ## Development Status
 
-Transit Intelligence is at version 1.1.1: Phase 1 (Zürich) is delivered. The capabilities above describe the target; the table below is what works today.
+Transit Intelligence is at version 1.2.0: Phase 1 (Zürich) is delivered. The capabilities above describe the target; the table below is what works today.
 
 The platform version follows the roadmap phase. Phase 2 will be 2.0.0, because it changes the Silver data contract. Package versions and the Silver contract version are versioned separately.
 

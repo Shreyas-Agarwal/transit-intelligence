@@ -3,6 +3,7 @@
 
 	import ComparePanel from '#lib/components/ComparePanel.svelte';
 	import Header from '#lib/components/Header.svelte';
+	import PageIntro from '#lib/components/PageIntro.svelte';
 	import RunPanel from '#lib/components/RunPanel.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import {
@@ -162,6 +163,7 @@
 	<Header compact current="network" />
 	<main>
 		<aside class="rail" aria-label="Map controls">
+			<PageIntro path="/network" />
 			<div class="views">
 				<Segmented
 					label="View"
