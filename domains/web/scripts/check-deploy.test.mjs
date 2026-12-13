@@ -17,6 +17,8 @@ beforeAll(async () => {
 		'network.html',
 		'analysis.html',
 		'delays.html',
+		'robots.txt',
+		'sitemap.xml',
 		'data/meta.json',
 		'data/walks.parquet',
 		'data/contexts.parquet',
@@ -37,7 +39,7 @@ describe('check', () => {
 	});
 
 	it('adds up every file and refuses too many', async () => {
-		await add('data/published/index.json', 999_890);
+		await add('data/published/index.json', 999_870);
 		expect(await check(root)).toBe(1);
 		await expect(check(root, 0.5)).rejects.toThrow('over the 0.5 MB limit');
 	});

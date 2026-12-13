@@ -25,10 +25,6 @@
 
 <svelte:head>
 	<title>Transit Intelligence</title>
-	<meta
-		name="description"
-		content="Zurich public transport as a weighted network: the timetable beside what the vehicles do."
-	/>
 </svelte:head>
 
 <Header />
@@ -47,12 +43,12 @@
 				>
 					<span>Zurich</span><span>Snapshot {snapshot}</span><span>
 						Contract v{facts.contract_version}
-					</span><span>Version 1.0</span>
+					</span><span>Version 1.1</span>
 				</div>
 				<h1
 					style="margin:36px 0 0;font-weight:var(--hw);font-size:clamp(40px,5.2vw,80px);line-height:1;letter-spacing:-.045em"
 				>
-					The timetable says one thing. The city does another.
+					One timetable. A whole city, drawn as a network.
 				</h1>
 			</div>
 			<div>

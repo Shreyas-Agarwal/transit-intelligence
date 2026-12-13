@@ -12,6 +12,8 @@ const NEEDED = [
 	'network.html',
 	'analysis.html',
 	'delays.html',
+	'robots.txt',
+	'sitemap.xml',
 	'data/meta.json',
 	'data/walks.parquet',
 	'data/contexts.parquet',
