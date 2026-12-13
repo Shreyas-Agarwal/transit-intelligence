@@ -27,7 +27,14 @@ from pathlib import Path
 
 import polars as pl
 
-from .cascade import NO_LANE, NO_PLATFORM, Assumptions, Call, Timetable
+from .cascade import (
+    NO_LANE,
+    NO_PLATFORM,
+    Assumptions,
+    Call,
+    Timetable,
+    most_at_once,
+)
 from .geometry import haversine_m
 from .silver_paths import cascade_root, silver_root
 
@@ -117,6 +124,26 @@ def load_peak(
         .filter(pl.col("next").is_not_null())
         .iter_rows(named=True)
     }
+    # What a platform takes is read from the whole day, so that it is the same
+    # whichever hour is looked at.
+    whole_day = (
+        scan("stop_times")
+        .join(trips.select("trip_id"), on="trip_id", how="semi")
+        .join(
+            calls.lazy().filter(inside).select("stop_id", "platform").unique(),
+            on="stop_id",
+        )
+        .select("platform", "arrival_secs", "departure_secs")
+        .sort("platform", "arrival_secs", "departure_secs")
+        .collect(engine="streaming")
+    )
+    assumptions = assumptions or Assumptions()
+    capacity = {
+        platform: most_at_once(
+            stays.select("arrival_secs", "departure_secs").iter_rows(), assumptions
+        )
+        for (platform,), stays in whole_day.group_by("platform", maintain_order=True)
+    }
     timetable = Timetable(
         [
             Call(*row)
@@ -126,6 +153,7 @@ def load_peak(
         ],
         blocks=blocks,
         assumptions=assumptions,
+        capacity=capacity,
     )
     holdable = (
         calls.with_row_index("call")

@@ -24,7 +24,7 @@ when a late vehicle reaches it and handed back once it is free of them.
 from __future__ import annotations
 
 import heapq
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 NO_PLATFORM = -1
@@ -72,10 +72,29 @@ class Late:
     queued: int = 0
 
 
+def released(start: int, departure: int, assumptions: Assumptions) -> int:
+    return max(departure, start + assumptions.occupancy_s) + assumptions.clearance_s
+
+
+def most_at_once(stays: Iterable[tuple[int, int]], assumptions: Assumptions) -> int:
+    """The most vehicles one platform has at a time, given `(arrival, departure)`
+    of the calls there in order of arrival."""
+    busy: list[int] = []
+    peak = 0
+    for arrival, departure in stays:
+        while busy and busy[0] <= arrival:
+            heapq.heappop(busy)
+        heapq.heappush(busy, released(arrival, departure, assumptions))
+        peak = max(peak, len(busy))
+    return peak
+
+
 class Timetable:
     """The scheduled calls, sorted by trip and then by order within the trip.
 
-    `blocks` maps a trip to the trip the same vehicle runs next.
+    `blocks` maps a trip to the trip the same vehicle runs next. A platform holds
+    as many vehicles as these calls put there at once, or `capacity` says if
+    that is more: the calls of a few hours need not show all a platform takes.
     """
 
     def __init__(
@@ -83,6 +102,7 @@ class Timetable:
         calls: Sequence[Call],
         blocks: dict[int, int] | None = None,
         assumptions: Assumptions | None = None,
+        capacity: dict[int, int] | None = None,
     ) -> None:
         self.assumptions = assumptions or Assumptions()
         self.trip = [c.trip for c in calls]
@@ -144,15 +164,12 @@ class Timetable:
         self.capacity: dict[int, int] = {}
         for platform, indices in self.order.items():
             indices.sort(key=lambda i: (self.arrival[i], i))
-            busy: list[int] = []
-            peak = 0
             for rank, i in enumerate(indices):
                 self.position[i] = rank
-                while busy and busy[0] <= self.arrival[i]:
-                    heapq.heappop(busy)
-                heapq.heappush(busy, self.released(self.arrival[i], self.departure[i]))
-                peak = max(peak, len(busy))
-            self.capacity[platform] = peak
+            stays = [(self.arrival[i], self.departure[i]) for i in indices]
+            self.capacity[platform] = max(
+                most_at_once(stays, self.assumptions), (capacity or {}).get(platform, 0)
+            )
         # No stop keeps a platform longer than this.
         self.longest_stay = max(
             (self.released(a, d) - a for a, d in zip(self.arrival, self.departure, strict=True)),
@@ -164,8 +181,7 @@ class Timetable:
 
     def released(self, start: int, departure: int) -> int:
         """When a platform taken at `start` is free for the next vehicle."""
-        a = self.assumptions
-        return max(departure, start + a.occupancy_s) + a.clearance_s
+        return released(start, departure, self.assumptions)
 
     def leaves(self, i: int, start: int) -> int:
         """When a vehicle that took call `i` at `start` is ready to go."""

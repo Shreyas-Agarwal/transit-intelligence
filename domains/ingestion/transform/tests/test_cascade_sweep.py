@@ -74,6 +74,34 @@ def test_the_peak_is_read_with_its_lanes_blocks_and_holdable_stops(tmp_path: Pat
     assert held == [("back", "B"), ("first", "A"), ("first", "B"), ("second", "A"), ("second", "B")]
 
 
+def test_platform_capacity_is_that_of_the_whole_day(tmp_path: Path):
+    silver = _silver(tmp_path)
+    # Two buses stand at B together in the evening, far outside the hours read.
+    evening = pl.DataFrame(
+        {
+            "trip_id": ["late1", "late2"],
+            "stop_id": ["b", "b"],
+            "stop_sequence": [0, 0],
+            "arrival_secs": [20 * 3600] * 2,
+            "departure_secs": [20 * 3600] * 2,
+        }
+    )
+    trips = pl.read_parquet(silver / "trips.parquet")
+    extra = trips.filter(pl.col("trip_id") == "out").with_columns(
+        trip_id=pl.lit("late1"), block_id=pl.lit(None, pl.String)
+    )
+    pl.concat([trips, extra, extra.with_columns(trip_id=pl.lit("late2"))]).write_parquet(
+        silver / "trips.parquet"
+    )
+    stop_times = pl.read_parquet(silver / "stop_times.parquet")
+    pl.concat([stop_times, evening]).write_parquet(silver / "stop_times.parquet")
+
+    peak = load_peak(silver, DAY, 7)
+
+    at_b = next(i for i, station in enumerate(peak.station) if station == "B")
+    assert peak.timetable.capacity[peak.timetable.platform[at_b]] == 2
+
+
 def test_a_held_tram_holds_up_the_one_behind(tmp_path: Path):
     peak = load_peak(_silver(tmp_path), DAY, 7)
     first_at_a = next(
