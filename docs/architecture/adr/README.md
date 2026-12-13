@@ -32,7 +32,7 @@ Numbers are never reused.
 | [0017](0017-edge-geometry.md) | Edge geometry | Accepted |
 | [0018](0018-web-application-and-map-context.md) | Web app, its dependencies and map context data | Accepted |
 | [0019](0019-comparison-api.md) | FastAPI service that compares timetables | Accepted, amended by 0020 |
-| [0020](0020-static-published-dataset.md) | Static published data for the public site | Proposed |
+| [0020](0020-static-published-dataset.md) | Static published data for the public site | Accepted |
 
 ## Retired
 
