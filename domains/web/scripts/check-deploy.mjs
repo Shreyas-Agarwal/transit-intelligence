@@ -8,7 +8,15 @@ import { pathToFileURL } from 'node:url';
 
 // Vercel Hobby: the most a CLI deployment may upload.
 export const MAX_MB = 100;
-const NEEDED = ['network.html', 'data/meta.json', 'data/published/index.json'];
+const NEEDED = [
+	'network.html',
+	'analysis.html',
+	'data/meta.json',
+	'data/walks.parquet',
+	'data/contexts.parquet',
+	'data/cuts.parquet',
+	'data/published/index.json'
+];
 
 export async function check(root, maxMb = MAX_MB) {
 	const sizes = new Map();
