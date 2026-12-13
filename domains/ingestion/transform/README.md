@@ -249,3 +249,10 @@ With no delay injected nothing is late. The dwell, clearance, layover and headwa
 assumptions (`--occupancy`, `--clearance`, `--min-dwell`, `--min-layover`, `--headway`, in seconds;
 `--name` keeps the outputs apart). Track layout, junctions, signalling, passenger demand and
 dispatching are not modelled, so use the results to compare places and trips, not to predict minutes.
+
+`uv run python -m ingestion.transform.cascade_experiments --date 2026-12-09` runs that sweep for
+each hour from 06:00 to 22:00, with delays of 10 to 30 minutes at 07:00 and 11:00 as well. It writes
+`runs.parquet`, `stations.parquet` and `experiments.json` to
+`data/silver/cascade/<snapshot>/<date>-experiments/`: the same holds at different hours, early
+against late along a trip, how the effect grows with the delay, and where delays do the most from
+against where the lateness lands. It takes about seven minutes on three workers.

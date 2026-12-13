@@ -64,6 +64,8 @@ class Peak:
     line: list[str]
     mode: list[str]
     headsign: list[str]
+    # How far along its trip each call is, from 0 at the first stop to 1 at the last.
+    position: list[float]
     # Calls a trip can be held at.
     holdable: list[int]
     end: int
@@ -83,6 +85,13 @@ def load_peak(
         .select("trip_id", "block_id", "trip_headsign", "mode", "line_key", "route_short_name")
     )
     start, end = hour * 3600 - BEFORE_S, (hour + 1) * 3600 + AFTER_S
+    # Of the whole trip, which may reach beyond the hours read.
+    spans = (
+        scan("stop_times")
+        .join(trips.select("trip_id"), on="trip_id", how="semi")
+        .group_by("trip_id")
+        .agg(first=pl.col("stop_sequence").min(), last=pl.col("stop_sequence").max())
+    )
     calls = (
         scan("stop_times")
         .filter((pl.col("departure_secs") >= start) & (pl.col("arrival_secs") < end))
@@ -92,6 +101,7 @@ def load_peak(
             scan("stops").select("stop_id", "station_id", "geographic_scope"),
             on="stop_id",
         )
+        .join(spans, on="trip_id")
         .sort("trip_id", "stop_sequence")
         .collect(engine="streaming")
     )
@@ -172,6 +182,12 @@ def load_peak(
         line=per_trip["route_short_name"].to_list(),
         mode=per_trip["mode"].to_list(),
         headsign=per_trip["trip_headsign"].to_list(),
+        position=calls.select(
+            (pl.col("stop_sequence") - pl.col("first"))
+            / (pl.col("last") - pl.col("first")).clip(lower_bound=1)
+        )
+        .to_series()
+        .to_list(),
         holdable=holdable,
         end=end,
     )
@@ -218,6 +234,7 @@ def run_one(peak: Peak, held: int, delay_s: int) -> tuple[RunRow, dict[str, list
         "headsign": peak.headsign[own_trip],
         "station_id": peak.station[held],
         "scheduled_departure": table.departure[held],
+        "position": peak.position[held],
         "delay_s": delay_s,
         "trips_hit": len(hit),
         "passed_on_s": sum(hit),
