@@ -27,6 +27,41 @@ uv run python -m ingestion.transform.export_web \
 
 `src/lib/facts.json` is committed: the home page is built from it.
 
+## Compare and Run without the API
+
+The public site has no server ([ADR 0020](../../docs/architecture/adr/0020-static-published-dataset.md)).
+Built with `PUBLIC_DATA_MODE=static`, Compare and Run read the files in `static/data/published/`
+and offer only the dates and pairs there. To try it, from the repository root:
+
+```bash
+mise run publish:data
+cd domains/web
+PUBLIC_DATA_MODE=static npm run build
+npm run preview
+```
+
+## Deploy
+
+The public site is at `transit.agarwal.systems`, on Vercel. Vercel cannot build it, because the
+data is on this machine, so it is built here and uploaded prebuilt ([vercel.json](vercel.json)).
+
+Once: install the CLI (`npm i -g vercel`), then in this folder `vercel login` and `vercel link`,
+and add the domain to the project in Vercel. Leave the project unconnected from Git.
+
+Each time, with the map data exported (see [Data](#data)):
+
+```bash
+git tag -a site-YYYY-MM-DD -m "Public site"   # deploy a tagged commit, not a moving branch
+make publish                                  # or `mise run publish` from the root
+```
+
+The export rewrites `src/lib/facts.json`: commit that before tagging. `make publish` exports
+Compare and Run, builds, checks that the build is complete and within 100 MB, and deploys.
+
+The timetable data is from [opentransportdata.swiss](https://opentransportdata.swiss), whose
+[terms of use](https://opentransportdata.swiss/en/terms-of-use/) require it to be named as the
+source. Water and borders are from OpenStreetMap, under the ODbL. Both are credited on the site.
+
 ## Water and borders
 
 `static/context/context.geojson` is committed and derived from OpenStreetMap (ODbL, see

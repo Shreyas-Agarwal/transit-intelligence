@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 
 	import DateField from '#lib/components/DateField.svelte';
+	import { isPublished, published, type PublishedPair } from '#lib/data/api.ts';
 	import {
 		buildDiff,
 		clock,
@@ -20,6 +21,7 @@
 		type TimetableInfo
 	} from '#lib/data/comparison.ts';
 	import { formatDate } from '#lib/data/dates.ts';
+	import { pairLabel } from '#lib/data/published.ts';
 
 	let { onDraw }: { onDraw: (diff: Diff | null) => void } = $props();
 
@@ -28,6 +30,9 @@
 	let newDate = $state('');
 	let oldTimetable = $state('');
 	let newTimetable = $state('');
+	// The public site offers only the pairs it was published with.
+	const fixed = isPublished();
+	let pairs: PublishedPair[] = $state.raw([]);
 	let mode = $state('all');
 	let selected: string | null = $state(null);
 	// One choice at a time. "All" leaves out times, which move on most lines at a
@@ -59,11 +64,17 @@
 	const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 	onMount(() => {
-		loadTimetables()
-			.then((found) => {
+		Promise.all([loadTimetables(), published()])
+			.then(([found, index]) => {
 				const newest = found[0];
 				if (!newest) throw new Error('There are no timetables to compare yet.');
 				timetables = found;
+				if (index) {
+					if (!index.pairs.length) throw new Error('No comparisons have been published yet.');
+					pairs = index.pairs;
+					show(0);
+					return;
+				}
 				const today = new Date().toLocaleDateString('en-CA');
 				({ old: oldDate, new: newDate } = defaultDates(today, newest.last_date));
 			})
@@ -98,6 +109,15 @@
 
 	$effect(() => onDraw(result ? buildDiff(result, view) : null));
 
+	function show(position: number) {
+		const pair = pairs[position]!;
+		oldDate = pair.old;
+		newDate = pair.new;
+		oldTimetable = pair.old_timetable ?? '';
+		newTimetable = pair.new_timetable ?? '';
+		selected = null;
+	}
+
 	function choose(next: (typeof CHOICES)[number]) {
 		choice = next;
 		selected = null;
@@ -116,53 +136,64 @@
 </script>
 
 <aside class="panel" aria-label="Timetable comparison">
-	<div class="dates">
-		{#each [['Before', 'old'], ['After', 'new']] as const as [label, side] (side)}
-			{@const date = side === 'old' ? oldDate : newDate}
-			<div>
-				<span class="caps">{label}</span>
-				<DateField
-					{label}
-					value={date}
-					min={range.min}
-					max={range.max}
-					onChange={(value) => {
-						if (side === 'old') oldDate = value;
-						else newDate = value;
-					}}
-				/>
-				<span class="faint">{date ? weekday(date) : ''}</span>
-			</div>
-		{/each}
-	</div>
+	{#if fixed}
+		<label class="pair">
+			<span class="caps">Comparison</span>
+			<select onchange={(event) => show(event.currentTarget.selectedIndex)}>
+				{#each pairs as pair (pair.file)}
+					<option>{pairLabel(pair)}</option>
+				{/each}
+			</select>
+			<span class="faint">Curated dates from the published timetables.</span>
+		</label>
+	{:else}
+		<div class="dates">
+			{#each [['Before', 'old'], ['After', 'new']] as const as [label, side] (side)}
+				{@const date = side === 'old' ? oldDate : newDate}
+				<div>
+					<span class="caps">{label}</span>
+					<DateField
+						{label}
+						value={date}
+						min={range.min}
+						max={range.max}
+						onChange={(value) => {
+							if (side === 'old') oldDate = value;
+							else newDate = value;
+						}}
+					/>
+					<span class="faint">{date ? weekday(date) : ''}</span>
+				</div>
+			{/each}
+		</div>
+		<details>
+			<summary>Published timetable</summary>
+			<label class="row">
+				<span class="caps">Before</span>
+				<select bind:value={oldTimetable}>
+					<option value="">Newest for the date</option>
+					{#each timetables as t (t.version)}
+						<option value={t.version}>{formatDate(t.version)}</option>
+					{/each}
+				</select>
+			</label>
+			<label class="row">
+				<span class="caps">After</span>
+				<select bind:value={newTimetable}>
+					<option value="">Newest for the date</option>
+					{#each timetables as t (t.version)}
+						<option value={t.version}>{formatDate(t.version)}</option>
+					{/each}
+				</select>
+			</label>
+		</details>
+	{/if}
 	{#if oldDate && newDate && weekday(oldDate) !== weekday(newDate)}
 		<p role="note">
 			<strong>{weekday(oldDate)} against {weekday(newDate)}.</strong> Each weekday has its own service,
 			so most differences here are normal. Pick the same weekday to see what really changed.
 		</p>
 	{/if}
-
-	<details>
-		<summary>Published timetable</summary>
-		<label class="row">
-			<span class="caps">Before</span>
-			<select bind:value={oldTimetable}>
-				<option value="">Newest for the date</option>
-				{#each timetables as t (t.version)}
-					<option value={t.version}>{formatDate(t.version)}</option>
-				{/each}
-			</select>
-		</label>
-		<label class="row">
-			<span class="caps">After</span>
-			<select bind:value={newTimetable}>
-				<option value="">Newest for the date</option>
-				{#each timetables as t (t.version)}
-					<option value={t.version}>{formatDate(t.version)}</option>
-				{/each}
-			</select>
-		</label>
-	</details>
 
 	<label class="row">
 		<span class="caps">Mode</span>
@@ -311,6 +342,15 @@
 		min-width: 0;
 		display: grid;
 		gap: 2px;
+	}
+	.pair {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 2px;
+	}
+	.pair select {
+		width: 100%;
+		font-size: 13px;
 	}
 	.row {
 		display: flex;

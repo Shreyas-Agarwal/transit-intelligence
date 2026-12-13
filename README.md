@@ -140,6 +140,15 @@ Each domain's README has more detail: [transform](domains/ingestion/transform/RE
 
 ---
 
+## Deployment
+
+The public site, `transit.agarwal.systems`, is a static build with a curated set of dates, made and
+uploaded from the machine that holds the data: `mise run publish`. See
+[ADR 0020](docs/architecture/adr/0020-static-published-dataset.md) and the
+[web README](domains/web/README.md#deploy).
+
+---
+
 ## Development Status
 
 Transit Intelligence is at version 1.0.0: Phase 1 (Zürich) is delivered. The capabilities above describe the target; the table below is what works today.
@@ -153,7 +162,7 @@ The platform version follows the roadmap phase. Phase 2 will be 2.0.0, because i
 | Web map and home page | Working locally |
 | Timetable comparer on the network page | Working locally |
 | Scheduled-vehicle animation | Working locally |
-| Deployment | Not yet; coming soon |
+| Deployment | Static site on Vercel prepared; not deployed yet |
 | Real-time ingestion and join | Poller written, not verified; deferred |
 
 Next is Phase 2: the whole Swiss network, with cities chosen as views of it. See the [roadmap](docs/roadmap/!readme.md).

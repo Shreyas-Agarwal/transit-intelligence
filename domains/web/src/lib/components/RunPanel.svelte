@@ -2,8 +2,10 @@
 	import { onMount } from 'svelte';
 
 	import DateField from '#lib/components/DateField.svelte';
+	import { isPublished, published } from '#lib/data/api.ts';
 	import { loadTimetables, type TimetableInfo } from '#lib/data/comparison.ts';
 	import { formatDate } from '#lib/data/dates.ts';
+	import { dateLabel, defaultDate } from '#lib/data/published.ts';
 	import {
 		advance,
 		DAY_SECONDS,
@@ -35,6 +37,10 @@
 	let timetables: TimetableInfo[] = $state.raw([]);
 	let date = $state('');
 	let day = $state.raw<Day | null>(null);
+	// The public site offers only the dates it was published with.
+	const fixed = isPublished();
+	let dates: string[] = $state.raw([]);
+	let labels: Record<string, string> = $state.raw({});
 	let mode = $state('all');
 	let line: number | null = $state(null);
 	let time = $state(8 * 3600);
@@ -82,12 +88,19 @@
 		layer = drawing;
 		// Starts by itself unless the system asks for less motion.
 		playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-		loadTimetables()
-			.then((found) => {
+		Promise.all([loadTimetables(), published()])
+			.then(([found, index]) => {
 				const newest = found[0];
 				if (!newest) throw new Error('There are no timetables to run yet.');
 				timetables = found;
 				const today = new Date().toLocaleDateString('en-CA');
+				if (index) {
+					const first = defaultDate(index.dates, today);
+					if (!first) throw new Error('No days have been published yet.');
+					({ dates, labels } = index);
+					date = first;
+					return;
+				}
 				date = today < newest.last_date ? today : newest.last_date;
 			})
 			.catch((e: unknown) => (error = message(e)));
@@ -213,13 +226,21 @@
 		<div class="row">
 			<label class="date">
 				<span class="caps">Date</span>
-				<DateField
-					label="Running"
-					value={date}
-					min={range.min}
-					max={range.max}
-					onChange={(value) => (date = value)}
-				/>
+				{#if fixed}
+					<select class="control" bind:value={date}>
+						{#each dates as d (d)}
+							<option value={d}>{dateLabel(d, labels)}</option>
+						{/each}
+					</select>
+				{:else}
+					<DateField
+						label="Running"
+						value={date}
+						min={range.min}
+						max={range.max}
+						onChange={(value) => (date = value)}
+					/>
+				{/if}
 			</label>
 			<label>
 				<span class="caps">Mode</span>
@@ -243,6 +264,9 @@
 					{/each}
 				</select>
 			</label>
+			{#if fixed}
+				<span class="faint">Curated dates from the published timetables.</span>
+			{/if}
 			<span class="faint" aria-live="off">
 				{#if error}
 					<strong role="alert">{error.replace(/\d{4}-\d{2}-\d{2}/g, formatDate)}</strong>
@@ -344,7 +368,10 @@
 		cursor: pointer;
 	}
 	.date {
-		max-width: 210px;
+		max-width: 100%;
+	}
+	.date select {
+		max-width: 300px;
 	}
 	.line {
 		max-width: 220px;
