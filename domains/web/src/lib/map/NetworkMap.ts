@@ -6,10 +6,12 @@
 import * as maplibre from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import './map.css';
 import type { FeatureCollection } from 'geojson';
 
 import type { Diff, DiffSegment } from '../data/comparison';
 import type { Meta } from '../data/network';
+import { ImpactLayer, type Pick } from './ImpactLayer';
 import { placeLabels } from './labels';
 import { VehicleLayer } from './VehicleLayer';
 import { laneOffsets, MODES, modeSlot, type Dot, type Line } from './weights';
@@ -331,6 +333,11 @@ export class NetworkMap {
 			destroy();
 		};
 		return layer;
+	}
+
+	/** The analysis drawing; `onPick` reports a clicked station or link. */
+	impact(onPick: (pick: Pick) => void): ImpactLayer {
+		return new ImpactLayer(this.map, this.ready, onPick);
 	}
 
 	private showLayers(): void {

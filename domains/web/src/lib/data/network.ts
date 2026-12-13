@@ -7,6 +7,17 @@ import * as duckdb from '@duckdb/duckdb-wasm';
 import ehWorker from '@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url';
 import ehWasm from '@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url';
 
+import type { Ride, Station as Located, Walk } from '../analysis/graph';
+import {
+	centralityQuery,
+	contextsQuery,
+	cutsQuery,
+	ridesQuery,
+	stationsQuery,
+	walksQuery,
+	type Day
+} from '../analysis/queries';
+import type { ContextRow, CutRow } from '../analysis/view';
 import { bandRates, bandTotalsQuery, tripsQuery, type Band, type Filters } from './filters';
 
 export interface Station {
@@ -39,11 +50,24 @@ export interface Network {
 	trips(filters: Filters): Promise<Map<number, number>>;
 	/** Trips per hour in each time band, under the mode and weekday filters. */
 	bandRates(filters: Filters): Promise<Record<Band, number>>;
+	/** Loads the analysis page's files the first time it is asked. */
+	analysis(): Promise<AnalysisData>;
 	close(): Promise<void>;
+}
+
+export interface AnalysisData {
+	stations: Located[];
+	betweenness: Map<number, number>;
+	contexts: ContextRow[];
+	cuts: CutRow[];
+	/** The directed pairs that run in a day type and band. */
+	rides(day: Day, band: Band): Promise<Ride[]>;
+	walks(limitM: number): Promise<Walk[]>;
 }
 
 const CONTRACT_VERSION = '3';
 const FILES = ['nodes.parquet', 'edges.parquet', 'weights.parquet'];
+const ANALYSIS_FILES = ['walks.parquet', 'contexts.parquet', 'cuts.parquet'];
 
 async function download(base: string, file: string): Promise<Response> {
 	const response = await fetch(`${base}/${file}`);
@@ -61,15 +85,17 @@ export async function loadNetwork(base = '/data'): Promise<Network> {
 
 	const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), new Worker(ehWorker));
 	await db.instantiate(ehWasm);
-	await Promise.all(
-		FILES.map(async (file) => {
-			const bytes = new Uint8Array(await (await download(base, file)).arrayBuffer());
-			await db.registerFileBuffer(file, bytes);
-		})
-	);
+	const register = (files: string[]) =>
+		Promise.all(
+			files.map(async (file) => {
+				const bytes = new Uint8Array(await (await download(base, file)).arrayBuffer());
+				await db.registerFileBuffer(file, bytes);
+			})
+		);
+	await register(FILES);
 	const connection = await db.connect();
 
-	const rows = async (sql: string, params: string[] = []) => {
+	const rows = async (sql: string, params: (string | number)[] = []) => {
 		const statement = await connection.prepare(sql);
 		try {
 			return (await statement.query(...params)).toArray();
@@ -102,6 +128,24 @@ export async function loadNetwork(base = '/data'): Promise<Network> {
 		coordinates: JSON.parse(r.coordinates)
 	}));
 
+	const run = async <T>({ sql, params }: { sql: string; params: (string | number)[] }) =>
+		(await rows(sql, params)).map((r) => r.toJSON() as T);
+
+	const loadAnalysis = async (): Promise<AnalysisData> => {
+		await register(ANALYSIS_FILES);
+		const centrality = await run<{ key: number; betweenness: number }>(centralityQuery());
+		const cuts = await run<Omit<CutRow, 'cut'> & { cut: string }>(cutsQuery());
+		return {
+			stations: await run<Located>(stationsQuery()),
+			betweenness: new Map(centrality.map((r) => [r.key, r.betweenness ?? 0])),
+			contexts: await run<ContextRow>(contextsQuery()),
+			cuts: cuts.map((r) => ({ ...r, cut: JSON.parse(r.cut) as number[] })),
+			rides: (day, band) => run<Ride>(ridesQuery(day, band)),
+			walks: (limitM) => run<Walk>(walksQuery(limitM))
+		};
+	};
+	let analysis: Promise<AnalysisData> | undefined;
+
 	return {
 		meta,
 		stations,
@@ -115,6 +159,7 @@ export async function loadNetwork(base = '/data'): Promise<Network> {
 			const { sql, params } = bandTotalsQuery(filters);
 			return bandRates(Object.fromEntries((await rows(sql, params)).map((r) => [r.band, r.trips])));
 		},
+		analysis: () => (analysis ??= loadAnalysis()),
 		async close() {
 			await connection.close();
 			await db.terminate();

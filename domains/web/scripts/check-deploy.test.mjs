@@ -13,8 +13,16 @@ const add = async (file, bytes) => {
 
 beforeAll(async () => {
 	root = await mkdtemp(join(tmpdir(), 'deploy-'));
-	await add('network.html', 10);
-	await add('data/meta.json', 10);
+	for (const file of [
+		'network.html',
+		'analysis.html',
+		'data/meta.json',
+		'data/walks.parquet',
+		'data/contexts.parquet',
+		'data/cuts.parquet'
+	]) {
+		await add(file, 10);
+	}
 });
 afterAll(() => rm(root, { recursive: true }));
 
@@ -24,7 +32,7 @@ describe('check', () => {
 	});
 
 	it('adds up every file and refuses too many', async () => {
-		await add('data/published/index.json', 999_980);
+		await add('data/published/index.json', 999_940);
 		expect(await check(root)).toBe(1);
 		await expect(check(root, 0.5)).rejects.toThrow('over the 0.5 MB limit');
 	});
