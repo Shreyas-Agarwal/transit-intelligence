@@ -2,6 +2,7 @@
 	import { formatDate } from '#lib/data/dates.ts';
 	import { onMount } from 'svelte';
 
+	import Finding from '#lib/components/Finding.svelte';
 	import Footer from '#lib/components/Footer.svelte';
 	import Header from '#lib/components/Header.svelte';
 	import HeroNetwork from '#lib/components/HeroNetwork.svelte';
@@ -9,6 +10,9 @@
 
 	const snapshot = formatDate(facts.snapshot);
 	const count = (n: number) => n.toLocaleString('en');
+	const repo = 'https://github.com/Shreyas-Agarwal/transit-intelligence/blob/main/docs';
+	const { weak_points: weak, holds } = facts;
+	const holdHour = `${String(holds.hour).padStart(2, '0')}:00`;
 
 	let hero: HeroNetwork;
 	let paused = $state(false);
@@ -43,7 +47,7 @@
 				>
 					<span>Zurich</span><span>Snapshot {snapshot}</span><span>
 						Contract v{facts.contract_version}
-					</span><span>Version 1.1</span>
+					</span><span>Version 1.1.1</span>
 				</div>
 				<h1
 					style="margin:36px 0 0;font-weight:var(--hw);font-size:clamp(40px,5.2vw,80px);line-height:1;letter-spacing:-.045em"
@@ -65,8 +69,8 @@
 					</p>
 				</div>
 				<p style="margin:28px 0 0;max-width:460px;font-size:18px;line-height:1.5;color:var(--ink2)">
-					Transit Intelligence models Zurich’s public transport as a weighted network, and is being
-					built to set the timetable beside what the vehicles actually do.
+					Transit Intelligence models Zurich’s public transport as a weighted network. Explore the
+					timetable, find its weak points and see how one held vehicle delays others.
 				</p>
 				<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:32px">
 					<a
@@ -379,7 +383,7 @@
 				<span
 					style="display:inline-flex;align-items:center;gap:8px;border:1px solid var(--ink);padding:5px 12px;font-size:13px;font-weight:500"
 				>
-					Planned
+					Live · run or compare
 				</span>
 			</div>
 			<div
@@ -589,15 +593,74 @@
 						day at a time, trips past midnight included.
 					</p>
 					<p style="margin:20px 0 0;font-size:19px;line-height:1.55;color:var(--ink2)">
-						The same schedule also reads as a graphical timetable, the classic Swiss path chart
-						where every diagonal is a train.
+						Or compare two dates, and the map marks the lines that were added, removed, rerouted or
+						retimed.
 					</p>
+					<a
+						class="lnk"
+						href="/network?view=run"
+						style="display:inline-block;margin-top:32px;font-size:16px;font-weight:600;border-bottom:1px solid var(--ink);padding-bottom:3px"
+					>
+						Run the timetable →
+					</a>
+					<a
+						class="lnk"
+						href="/network?view=compare"
+						style="display:inline-block;margin:32px 0 0 32px;font-size:16px;font-weight:600;border-bottom:1px solid var(--ink);padding-bottom:3px"
+					>
+						Compare two dates →
+					</a>
 				</div>
 			</div>
 		</div>
 	</section>
 
-	<section id="reality" style="background:var(--band);padding:0 0 clamp(64px,8vw,120px)">
+	<Finding
+		id="weak-points"
+		label="03 — Weak points"
+		heading="One closure, and stations are cut off."
+		href="/analysis"
+		action="analysis"
+		method="How weak points are found"
+		methodHref="{repo}/design/network-resilience.md"
+		figures={[
+			{
+				value: count(weak.stations_cut),
+				text: `of ${count(weak.stations)} stations are single points of failure: close one and others lose their connection to the rest.`
+			}
+		]}
+		note="Weekdays, all day, counting walks up to {weak.walk_m} m. The {count(
+			weak.stations
+		)} stations are the largest connected part of the {count(facts.stations)}."
+	>
+		<p>
+			Close a station or a link and see who is cut off, and what the closure does to other journeys.
+		</p>
+	</Finding>
+
+	<Finding
+		id="delays"
+		label="04 — Delays"
+		heading="Hold one vehicle. Watch who waits."
+		href="/delays"
+		action="simulation"
+		method="How delays spread"
+		methodHref="{repo}/design/delay-cascade.md"
+		figures={holds.reaching_nobody.map((hold) => ({
+			value: `${Math.round(hold.share * 100)}%`,
+			text: `of ${hold.minutes}-minute holds make no other trip late.`
+		}))}
+		note="Simulated on the timetable of {formatDate(
+			facts.delay_date
+		)}, holds starting in the hour from {holdHour}. Compare places and times with it; do not predict minutes."
+	>
+		<p>
+			Hold a tram or bus at any stop and the simulation follows which other trips it makes late, and
+			for how long.
+		</p>
+	</Finding>
+
+	<section id="next" style="background:var(--band);padding:0 0 clamp(64px,8vw,120px)">
 		<div
 			style="max-width:1328px;margin:0 auto;padding:0 clamp(20px,4vw,56px);box-sizing:border-box"
 		>
@@ -607,14 +670,14 @@
 				<span
 					style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;font-weight:500;color:var(--ink3)"
 				>
-					03 — Reality
+					05 — Next
 				</span>
 				<span
 					style="display:inline-flex;align-items:center;gap:8px;border:1px solid var(--ink);background:var(--plate);padding:5px 12px;font-size:13px;font-weight:500"
 				>
 					<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
 						<circle cx="6" cy="6" r="5" fill="var(--accent)" />
-					</svg>The goal
+					</svg>Not built yet
 				</span>
 			</div>
 			<div
@@ -627,8 +690,9 @@
 						Scheduled against actual.
 					</h2>
 					<p style="margin:28px 0 0;font-size:19px;line-height:1.55;color:var(--ink2)">
-						Live trip updates will be joined onto the network by the GTFS ids, untouched, with a
-						measured match rate. Wherever a vehicle and its timetable disagree, the map shows it.
+						Everything above comes from the timetable. Next, live trip updates will be joined onto
+						the network by the GTFS ids, untouched, with a measured match rate. Wherever a vehicle
+						and its timetable disagree, the map will show it.
 					</p>
 					<div style="margin-top:36px;border-top:1px solid var(--ink)">
 						<div
@@ -984,7 +1048,7 @@
 				<span
 					style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;font-weight:500;color:var(--ink3)"
 				>
-					04 — Method
+					06 — Method
 				</span>
 				<span
 					style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;font-weight:500;color:var(--ink3)"

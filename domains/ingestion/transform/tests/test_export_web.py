@@ -8,7 +8,7 @@ import polars as pl
 import pytest
 
 from ingestion.transform import validate as validate_module
-from ingestion.transform.export_web import ExportError, export_web, main
+from ingestion.transform.export_web import ExportError, _holds, export_web, main
 from ingestion.transform.pipeline import transform_snapshot
 from ingestion.transform.snapshots import Snapshot
 
@@ -52,7 +52,31 @@ def test_export_holds_every_station_edge_and_weight_the_map_reads(graph, tmp_pat
     assert set(cuts["station_key"]) <= stations
     assert set(cuts["cut_station_keys"].explode(empty_as_null=False)) <= stations
     assert meta["snapshot"] == VERSION and meta["static_snapshots"] == 1
+    weekday = contexts.filter(
+        (pl.col("day") == "weekdays") & (pl.col("band") == "all") & (pl.col("walk_m") == 250)
+    )
+    assert meta["weak_points"] == {
+        "walk_m": 250,
+        "stations_cut": weekday["station_cuts"].item(),
+        "stations": weekday["stations"].item(),
+    }
+    # No experiments were run, so there is nothing to say about holds.
+    assert "holds" not in meta
     assert json.loads((tmp_path / "web" / "meta.json").read_text()) == meta
+
+
+def test_the_quoted_holds_come_from_the_delay_profiles(tmp_path):
+    rows = [
+        {"delay_s": delay, "share_reaching_nobody": share}
+        for delay, share in ((180, 0.71), (300, 0.534549), (480, 0.209441))
+    ]
+    delay = tmp_path / "delay.json"
+    delay.write_text(json.dumps({"profiles": {"duration_hour": 7, "duration": rows}}))
+
+    assert _holds(delay) == {
+        "hour": 7,
+        "reaching_nobody": [{"minutes": 5, "share": 0.5345}, {"minutes": 8, "share": 0.2094}],
+    }
 
 
 def test_facts_file_matches_the_exported_metadata(graph, tmp_path):

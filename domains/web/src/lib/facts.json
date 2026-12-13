@@ -13,5 +13,23 @@
     "min_lon": 8.44,
     "max_lon": 8.63
   },
-  "delay_date": "2026-12-09"
+  "weak_points": {
+    "walk_m": 250,
+    "stations_cut": 43,
+    "stations": 1528
+  },
+  "delay_date": "2026-12-09",
+  "holds": {
+    "hour": 7,
+    "reaching_nobody": [
+      {
+        "minutes": 5,
+        "share": 0.5345
+      },
+      {
+        "minutes": 8,
+        "share": 0.2094
+      }
+    ]
+  }
 }
