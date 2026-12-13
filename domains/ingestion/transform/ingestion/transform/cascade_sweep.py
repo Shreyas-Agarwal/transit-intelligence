@@ -69,11 +69,33 @@ class Peak:
     # Calls a trip can be held at.
     holdable: list[int]
     end: int
+    # What the timetable was built from, one row per call, and its blocks.
+    calls: pl.DataFrame
+    blocks: dict[int, int]
 
 
 def load_peak(
     silver: Path, date: dt.date, hour: int, assumptions: Assumptions | None = None
 ) -> Peak:
+    """The calls around one hour; trips can be held where they leave in that hour."""
+    start, end = hour * 3600 - BEFORE_S, (hour + 1) * 3600 + AFTER_S
+    peak = load_calls(silver, date, start, end, assumptions)
+    peak.holdable = [
+        i for i in peak.holdable if hour * 3600 <= peak.timetable.departure[i] < (hour + 1) * 3600
+    ]
+    return peak
+
+
+def load_calls(
+    silver: Path,
+    date: dt.date,
+    start: int = 0,
+    end: int = 2**31 - 1,
+    assumptions: Assumptions | None = None,
+) -> Peak:
+    """The calls of a service day from `start` to `end`, in seconds; by default
+    the whole day."""
+
     def scan(name: str) -> pl.LazyFrame:
         return pl.scan_parquet(silver / f"{name}.parquet")
 
@@ -84,7 +106,6 @@ def load_peak(
         .join(scan("routes"), on="route_id")
         .select("trip_id", "block_id", "trip_headsign", "mode", "line_key", "route_short_name")
     )
-    start, end = hour * 3600 - BEFORE_S, (hour + 1) * 3600 + AFTER_S
     # Of the whole trip, which may reach beyond the hours read.
     spans = (
         scan("stop_times")
@@ -106,7 +127,7 @@ def load_peak(
         .collect(engine="streaming")
     )
     if calls.is_empty():
-        raise ValueError(f"no trips run around {hour:02d}:00 on {date:%d/%m/%Y}")
+        raise ValueError(f"no trips run in those hours on {date:%d/%m/%Y}")
 
     previous = pl.col("stop_id").shift(1).over("trip_id")
     previous_inside = pl.col("geographic_scope").shift(1).over("trip_id") == "inside"
@@ -167,12 +188,8 @@ def load_peak(
     )
     holdable = (
         calls.with_row_index("call")
-        .filter(
-            inside
-            & pl.col("departure_secs").is_between(hour * 3600, (hour + 1) * 3600, closed="left")
-            # Holding a vehicle where its trip ends delays nobody's journey.
-            & (pl.col("trip_id") == pl.col("trip_id").shift(-1))
-        )["call"]
+        # Holding a vehicle where its trip ends delays nobody's journey.
+        .filter(inside & (pl.col("trip_id") == pl.col("trip_id").shift(-1)))["call"]
         .to_list()
     )
     return Peak(
@@ -190,6 +207,8 @@ def load_peak(
         .to_list(),
         holdable=holdable,
         end=end,
+        calls=calls,
+        blocks=blocks,
     )
 
 

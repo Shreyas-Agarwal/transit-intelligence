@@ -23,6 +23,7 @@ def graph(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("GTFS_S_RAW_DIR", str(tmp_path / "bronze"))
     monkeypatch.setenv("GTFS_S_SILVER_DIR", str(tmp_path / "static"))
     monkeypatch.setenv("GTFS_S_SILVER_GRAPH_DIR", str(tmp_path / "graph"))
+    monkeypatch.setenv("GTFS_S_SILVER_CASCADE_DIR", str(tmp_path / "cascade"))
     shutil.copytree(EXCERPT, tmp_path / "bronze" / VERSION)
     result = transform_snapshot(Snapshot(version=VERSION, path=tmp_path / "bronze" / VERSION))
     assert result.graph_path is not None
