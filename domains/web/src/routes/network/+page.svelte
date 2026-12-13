@@ -159,7 +159,7 @@
 {/snippet}
 
 <div class="page">
-	<Header compact />
+	<Header compact current="network" />
 	<main>
 		<aside class="rail" aria-label="Map controls">
 			<div class="views">
@@ -541,69 +541,5 @@
 			flex: none;
 			height: 65dvh;
 		}
-	}
-	:global(.station-label) {
-		font-size: 11px;
-		font-weight: 500;
-		pointer-events: none;
-		white-space: nowrap;
-		/* A halo in the paper colour keeps names readable over lines. */
-		text-shadow:
-			0 0 3px var(--paper),
-			0 0 3px var(--paper),
-			0 0 3px var(--paper);
-	}
-	/* Filled ink: added. Dashed outline: removed. Accent: changed. */
-	:global(.line-badge) {
-		padding: 1px 4px;
-		border: 1px solid var(--ink);
-		font-size: 11px;
-		font-weight: 600;
-		line-height: 1.3;
-		pointer-events: none;
-	}
-	:global(.line-badge.added) {
-		background: var(--ink);
-		color: var(--on-ink);
-	}
-	:global(.line-badge.removed) {
-		background: var(--paper);
-		border-style: dashed;
-	}
-	:global(.line-badge.changed) {
-		background: var(--accent);
-		border-color: var(--accent);
-		color: #0a0a0a;
-	}
-	:global(.maplibregl-ctrl-top-right .maplibregl-ctrl) {
-		margin: 20px 20px 0 0;
-	}
-	:global(.maplibregl-ctrl-group) {
-		background: var(--paper);
-		border: 1px solid var(--ink);
-		border-radius: 0;
-		box-shadow: none !important;
-	}
-	:global(.maplibregl-ctrl-group button) {
-		width: 36px;
-		height: 36px;
-		border-radius: 0 !important;
-	}
-	:global(.maplibregl-ctrl-group button + button) {
-		border-top: 1px solid var(--hair);
-	}
-	:global(.maplibregl-ctrl-scale) {
-		margin: 0 20px 14px 0;
-		padding: 0 4px;
-		background: transparent;
-		border: 1px solid var(--ink);
-		border-top: 0;
-		color: var(--ink2);
-		font-size: 11px;
-		line-height: 1.3;
-		text-align: center;
-	}
-	:global([data-theme='dark'] .maplibregl-ctrl-icon) {
-		filter: invert(1);
 	}
 </style>

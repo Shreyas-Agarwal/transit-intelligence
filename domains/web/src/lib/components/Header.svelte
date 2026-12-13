@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { toggleTheme } from '#lib/theme.ts';
 
-	// `compact` is the network page's bar: the full width, and lower, to leave the map room.
-	let { compact = false }: { compact?: boolean } = $props();
+	// `compact` is the map pages' bar: the full width, and lower, to leave the map room.
+	let { compact = false, current }: { compact?: boolean; current?: 'network' | 'analysis' } =
+		$props();
 </script>
 
 <header class:compact>
@@ -27,7 +28,12 @@
 			{#if compact}<span class="caps">Zurich</span>{/if}
 		</a>
 		<nav>
-			<a class="lnk" href="/network" aria-current={compact ? 'page' : undefined}>Network</a>
+			<a class="lnk" href="/network" aria-current={current === 'network' ? 'page' : undefined}>
+				Network
+			</a>
+			<a class="lnk" href="/analysis" aria-current={current === 'analysis' ? 'page' : undefined}>
+				Analysis
+			</a>
 			<a class="lnk" href="/#timetable">Timetable</a>
 			<a class="lnk" href="/#reality">Reality</a>
 			<a class="lnk" href="/#method">Method</a>
