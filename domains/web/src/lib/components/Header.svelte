@@ -2,8 +2,10 @@
 	import { toggleTheme } from '#lib/theme.ts';
 
 	// `compact` is the map pages' bar: the full width, and lower, to leave the map room.
-	let { compact = false, current }: { compact?: boolean; current?: 'network' | 'analysis' } =
-		$props();
+	let {
+		compact = false,
+		current
+	}: { compact?: boolean; current?: 'network' | 'analysis' | 'delays' } = $props();
 </script>
 
 <header class:compact>
@@ -33,6 +35,9 @@
 			</a>
 			<a class="lnk" href="/analysis" aria-current={current === 'analysis' ? 'page' : undefined}>
 				Analysis
+			</a>
+			<a class="lnk" href="/delays" aria-current={current === 'delays' ? 'page' : undefined}>
+				Delays
 			</a>
 		</nav>
 		<div class="side">

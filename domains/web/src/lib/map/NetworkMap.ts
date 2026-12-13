@@ -11,6 +11,7 @@ import type { FeatureCollection } from 'geojson';
 
 import type { Diff, DiffSegment } from '../data/comparison';
 import type { Meta } from '../data/network';
+import { DelayLayer } from './DelayLayer';
 import { ImpactLayer, type Pick } from './ImpactLayer';
 import { placeLabels } from './labels';
 import { VehicleLayer } from './VehicleLayer';
@@ -338,6 +339,11 @@ export class NetworkMap {
 	/** The analysis drawing; `onPick` reports a clicked station or link. */
 	impact(onPick: (pick: Pick) => void): ImpactLayer {
 		return new ImpactLayer(this.map, this.ready, onPick);
+	}
+
+	/** The delay drawing; `onPick` reports a clicked station. */
+	delays(onPick: (station: number) => void): DelayLayer {
+		return new DelayLayer(this.map, this.ready, onPick);
 	}
 
 	private showLayers(): void {

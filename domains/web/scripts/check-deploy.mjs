@@ -11,10 +11,15 @@ export const MAX_MB = 100;
 const NEEDED = [
 	'network.html',
 	'analysis.html',
+	'delays.html',
 	'data/meta.json',
 	'data/walks.parquet',
 	'data/contexts.parquet',
 	'data/cuts.parquet',
+	'data/delay.json',
+	'data/delay_calls.parquet',
+	'data/delay_trips.parquet',
+	'data/delay_stations.parquet',
 	'data/published/index.json'
 ];
 

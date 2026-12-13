@@ -16,10 +16,15 @@ beforeAll(async () => {
 	for (const file of [
 		'network.html',
 		'analysis.html',
+		'delays.html',
 		'data/meta.json',
 		'data/walks.parquet',
 		'data/contexts.parquet',
-		'data/cuts.parquet'
+		'data/cuts.parquet',
+		'data/delay.json',
+		'data/delay_calls.parquet',
+		'data/delay_trips.parquet',
+		'data/delay_stations.parquet'
 	]) {
 		await add(file, 10);
 	}
@@ -32,7 +37,7 @@ describe('check', () => {
 	});
 
 	it('adds up every file and refuses too many', async () => {
-		await add('data/published/index.json', 999_940);
+		await add('data/published/index.json', 999_890);
 		expect(await check(root)).toBe(1);
 		await expect(check(root, 0.5)).rejects.toThrow('over the 0.5 MB limit');
 	});

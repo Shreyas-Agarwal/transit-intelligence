@@ -1,6 +1,7 @@
 # web
 
-The site: a home page and the network map, built as static files with SvelteKit
+The site: a home page, the network map, the network analysis and the delay cascade, built as static
+files with SvelteKit
 ([ADR 0013](../../docs/architecture/adr/0013-adopt-polyglot-domain-driven-monorepo-architecture.md#amendments)).
 There is no basemap, and nothing is loaded from another server
 ([ADR 0018](../../docs/architecture/adr/0018-web-application-and-map-context.md)). The network view
@@ -26,6 +27,12 @@ uv run python -m ingestion.transform.export_web \
 ```
 
 `src/lib/facts.json` is committed: the home page is built from it.
+
+The Delays page also needs the delay experiments of the same snapshot to have been run before the
+export (see [the transform's README](../ingestion/transform/README.md#delay-cascades)). It simulates
+in a web worker, with `src/lib/delays/cascade.ts`, a port of the Python rules that both are tested
+against. The port also records which vehicle caused each wait, from which the page tells secondary
+delays (held up by the held trip) from tertiary ones and those further on.
 
 ## Compare and Run without the API
 
@@ -78,5 +85,6 @@ node scripts/fetch-context.mjs
 | `src/lib/data`       | All data loading (DuckDB WASM and the API)         |
 | `src/lib/map`        | The map, in plain TypeScript                       |
 | `src/lib/components` | Header, footer and the illustrative hero animation |
-| `src/routes`         | The two pages                                      |
+| `src/lib/delays`     | The delay simulation and its summaries             |
+| `src/routes`         | The pages                                          |
 | `scripts`            | Builds the context layer                           |
