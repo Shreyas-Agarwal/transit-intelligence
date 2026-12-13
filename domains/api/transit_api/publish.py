@@ -39,9 +39,11 @@ class Pair(BaseModel):
     # Left out, the newest publication covering the date is read, as in the API.
     old_timetable: str | None = None
     new_timetable: str | None = None
+    # Shown beside the pair on the site.
+    label: str | None = None
 
     def query(self) -> dict[str, str]:
-        return self.model_dump(mode="json", exclude_none=True)
+        return self.model_dump(mode="json", exclude_none=True, exclude={"label"})
 
     def path(self) -> str:
         def side(date: dt.date, timetable: str | None) -> str:
@@ -56,6 +58,8 @@ class Config(BaseModel):
 
     dates: list[dt.date]
     pairs: list[Pair]
+    # Shown beside a date on the site.
+    labels: dict[dt.date, str] = {}
 
 
 def request(path: str, params: dict[str, str] | None = None) -> bytes:
@@ -104,8 +108,13 @@ def build(config: Config) -> dict[str, bytes]:
     for date in sorted(set(config.dates)):
         files[f"run/{date}.json"] = request("/api/vehicles", {"date": str(date)})
 
-    pairs = sorted(config.pairs, key=Pair.path)
-    for pair in pairs:
+    dates = {str(date) for date in config.dates}
+    labels = {str(date): label for date, label in config.labels.items()}
+    if unlisted := sorted(labels.keys() - dates):
+        raise PublishError(f"Labels for dates that are not listed: {', '.join(unlisted)}")
+
+    # In the configured order: the site opens on the first pair.
+    for pair in config.pairs:
         if pair.path() in files:
             raise PublishError(f"A pair is listed twice: {pair.path()}")
         files[pair.path()] = request("/api/compare", pair.query())
@@ -117,8 +126,12 @@ def build(config: Config) -> dict[str, bytes]:
     files["index.json"] = _compact(
         {
             "format": FORMAT,
-            "dates": [str(date) for date in sorted(set(config.dates))],
-            "pairs": [{**pair.query(), "file": pair.path()} for pair in pairs],
+            "dates": sorted(dates),
+            "labels": labels,
+            "pairs": [
+                {**pair.model_dump(mode="json", exclude_none=True), "file": pair.path()}
+                for pair in config.pairs
+            ],
             "timetables": json.loads(request("/api/timetables")),
             "files": listed,
             "hash": hashlib.sha256(_compact(listed)).hexdigest(),

@@ -59,7 +59,10 @@ def test_the_index_describes_the_files(tmp_path):
     assert index["format"] == 1
     assert index["dates"] == [str(TUESDAY)]
     assert index["timetables"] == TestClient(app).get("/api/timetables").json()
-    assert [p["file"] for p in index["pairs"]] == sorted(n for n in written if "compare" in n)
+    assert [p["file"] for p in index["pairs"]] == [
+        f"compare/{MONDAY}__{TUESDAY}.json",
+        f"compare/{MONDAY}@feed_1__{MONDAY}.json",
+    ]
     assert index["files"] == {
         name: {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
         for name, body in written.items()
@@ -96,3 +99,17 @@ def test_another_folder_is_left_alone(tmp_path):
     (tmp_path / "out/notes.txt").write_text("mine")
     assert export(tmp_path) == 1
     assert contents(tmp_path / "out") == {"notes.txt": b"mine"}
+
+
+def test_labels_reach_the_index_and_not_the_query(tmp_path):
+    pair = {"old": str(MONDAY), "new": str(TUESDAY), "label": "A week"}
+    config = {"dates": [str(MONDAY)], "pairs": [pair], "labels": {str(MONDAY): "Holiday"}}
+    assert export(tmp_path, config) == 0
+    index = json.loads((tmp_path / "out/index.json").read_bytes())
+    assert index["labels"] == {str(MONDAY): "Holiday"}
+    assert index["pairs"][0]["label"] == "A week"
+
+
+def test_a_label_needs_its_date(tmp_path, capsys):
+    assert export(tmp_path, {"dates": [], "pairs": [], "labels": {str(MONDAY): "Holiday"}}) == 1
+    assert "not listed" in capsys.readouterr().err

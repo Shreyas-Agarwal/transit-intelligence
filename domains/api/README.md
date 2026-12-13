@@ -41,7 +41,8 @@ mise run publish:data
 ```
 
 [published.config.json](../web/published.config.json) lists the dates and comparison pairs. A pair
-may name a publication on either side with `old_timetable` and `new_timetable`. The output goes to
+may name a publication on either side with `old_timetable` and `new_timetable`. Dates and pairs may
+carry labels for the site, which opens on the first pair. The output goes to
 `domains/web/static/data/published`, which is not committed:
 
 - `run/<date>.json`: the body of `/api/vehicles`.
