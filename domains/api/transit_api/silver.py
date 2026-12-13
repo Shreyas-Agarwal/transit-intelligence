@@ -125,7 +125,8 @@ def _calls(timetable: Timetable, date: dt.date) -> pl.DataFrame:
             pl.coalesce("departure_secs", "arrival_secs").fill_null(-1).alias("departures"),
         )
     )
-    return trips.join(calls, on="trip_id").collect()
+    # A fixed order: the same query must give the same bytes (ADR 0020).
+    return trips.join(calls, on="trip_id").sort("trip_id").collect()
 
 
 @lru_cache(maxsize=12)
