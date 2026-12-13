@@ -7,7 +7,7 @@ import * as duckdb from '@duckdb/duckdb-wasm';
 import ehWorker from '@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url';
 import ehWasm from '@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url';
 
-import { tripsQuery, type Filters } from './filters';
+import { bandRates, bandTotalsQuery, tripsQuery, type Band, type Filters } from './filters';
 
 export interface Station {
 	key: number;
@@ -37,6 +37,8 @@ export interface Network {
 	modes: string[];
 	/** Trips per day by edge key; edges with none are absent. */
 	trips(filters: Filters): Promise<Map<number, number>>;
+	/** Trips per hour in each time band, under the mode and weekday filters. */
+	bandRates(filters: Filters): Promise<Record<Band, number>>;
 	close(): Promise<void>;
 }
 
@@ -108,6 +110,10 @@ export async function loadNetwork(base = '/data'): Promise<Network> {
 		async trips(filters) {
 			const { sql, params } = tripsQuery(filters);
 			return new Map((await rows(sql, params)).map((r) => [r.edge_key, r.trips]));
+		},
+		async bandRates(filters) {
+			const { sql, params } = bandTotalsQuery(filters);
+			return bandRates(Object.fromEntries((await rows(sql, params)).map((r) => [r.band, r.trips])));
 		},
 		async close() {
 			await connection.close();

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { DEFAULT_FILTERS, tripsQuery } from './filters';
+import { bandRates, bandTotalsQuery, DEFAULT_FILTERS, tripsQuery } from './filters';
 
 it('averages Monday to Friday over five days', () => {
 	const { sql, params } = tripsQuery(DEFAULT_FILTERS);
@@ -19,4 +19,20 @@ it('passes band and mode as parameters, and leaves "all" unfiltered', () => {
 	expect(params).toEqual([]);
 	expect(sql).toContain('w.dow IN (6)');
 	expect(sql).not.toContain('?');
+});
+
+it('totals each band under the mode and weekday, whatever band is picked', () => {
+	const { sql, params } = bandTotalsQuery({ mode: 'tram', band: 'night', weekday: 6 });
+
+	expect(sql).toContain('GROUP BY w.band');
+	expect(params).toEqual(['tram']);
+});
+
+it('gives trips per hour for each band and the whole day', () => {
+	expect(bandRates({ night: 60, am_peak: 90 })).toMatchObject({
+		all: 6.25,
+		night: 10,
+		am_peak: 30,
+		midday: 0
+	});
 });

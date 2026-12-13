@@ -135,6 +135,14 @@ export function regularStops(day: Day, trips: number[], share = REGULAR_SHARE): 
 
 export const DAY_SECONDS = 86_400;
 
+/**
+ * When a standing vehicle leaves, or a moving one gets to its next station.
+ */
+export function nextTime(trip: VehicleTrip, time: number, standing: boolean): number {
+	const times = standing ? trip.departures : trip.arrivals;
+	return times.find((t) => t >= time) ?? times.at(-1)!;
+}
+
 /** Moves the clock on by real milliseconds at `speed`; it stops at midnight. */
 export function advance(time: number, milliseconds: number, speed: number): number {
 	return Math.min(DAY_SECONDS, time + (milliseconds / 1000) * speed);

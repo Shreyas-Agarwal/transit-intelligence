@@ -14,13 +14,15 @@ export function placeLabels<T extends Candidate>(
 	candidates: T[],
 	width: number,
 	height: number,
-	limit = 30
+	limit = 30,
+	// How much room a name takes.
+	clear = { x: 140, y: 28 }
 ): T[] {
 	const kept: T[] = [];
 	for (const c of candidates) {
 		if (kept.length >= limit) break;
 		if (c.x < 0 || c.y < 0 || c.x > width || c.y > height) continue;
-		if (kept.some((k) => Math.abs(k.x - c.x) < 140 && Math.abs(k.y - c.y) < 28)) continue;
+		if (kept.some((k) => Math.abs(k.x - c.x) < clear.x && Math.abs(k.y - c.y) < clear.y)) continue;
 		kept.push(c);
 	}
 	return kept;
