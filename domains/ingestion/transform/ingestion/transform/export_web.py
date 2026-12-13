@@ -4,7 +4,9 @@
 
 Writes only what the site reads: `nodes.parquet`, `edges.parquet` (with each
 line's coordinates), `weights.parquet` and `meta.json`, and for the analysis
-page `walks.parquet`, `contexts.parquet` and `cuts.parquet` (`resilience.py`). `--facts` writes the
+page `walks.parquet`, `contexts.parquet` and `cuts.parquet` (`resilience.py`). The delay
+page's files (`cascade_export.py`) are written too once `cascade_experiments` has
+run for the snapshot. `--facts` writes the
 same metadata to a second file, which the site's home page is built from.
 """
 
@@ -18,10 +20,12 @@ from pathlib import Path
 
 import polars as pl
 
+from .cascade_export import FILES as DELAY_FILES
+from .cascade_export import export_delays, latest_experiments
 from .contract import CONTRACT_VERSION
 from .paths import bronze_root, is_snapshot_dir
 from .resilience import cut_impacts, walk_links
-from .silver_paths import SilverLayout, graph_root
+from .silver_paths import SilverLayout, cascade_root, graph_root, silver_root
 from .subset import ZurichConfig
 
 
@@ -110,6 +114,12 @@ def export_web(out: Path, version: str | None = None) -> dict[str, object]:
         "last_snapshot": snapshots[-1] if snapshots else version,
         "region": asdict(ZurichConfig()),
     }
+    experiments = latest_experiments(cascade_root(), version)
+    # Never leave the files of another day or snapshot beside these.
+    for name in DELAY_FILES:
+        (out / name).unlink(missing_ok=True)
+    if experiments is not None:
+        meta["delay_date"] = export_delays(out, silver_root() / version, experiments)
     _write_json(out / "meta.json", meta)
     return meta
 
@@ -133,6 +143,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.facts:
         _write_json(args.facts, meta)
     print(f"exported {meta['snapshot']}: {meta['stations']} stations, {meta['edges']} edges")
+    if "delay_date" not in meta:
+        print(
+            "no delay files: run `python -m ingestion.transform.cascade_experiments` "
+            "for this snapshot, then export again"
+        )
     return 0
 
 

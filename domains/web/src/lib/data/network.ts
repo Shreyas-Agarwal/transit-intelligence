@@ -8,6 +8,9 @@ import ehWorker from '@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url';
 import ehWasm from '@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url';
 
 import type { Ride, Station as Located, Walk } from '../analysis/graph';
+import type { Assumptions, Calls } from '../delays/cascade';
+import type { Trips } from '../delays/departures';
+import type { Profiles } from '../delays/profiles';
 import {
 	centralityQuery,
 	contextsQuery,
@@ -52,6 +55,8 @@ export interface Network {
 	bandRates(filters: Filters): Promise<Record<Band, number>>;
 	/** Loads the analysis page's files the first time it is asked. */
 	analysis(): Promise<AnalysisData>;
+	/** Loads the delay page's files the first time it is asked. */
+	delays(): Promise<DelayData>;
 	close(): Promise<void>;
 }
 
@@ -65,9 +70,31 @@ export interface AnalysisData {
 	walks(limitM: number): Promise<Walk[]>;
 }
 
+export interface Place {
+	name: string;
+	lon: number;
+	lat: number;
+	inside: boolean;
+}
+
+/** One service day's calls, and the delay profiles worked out from them. */
+export interface DelayData {
+	date: string;
+	assumptions: Assumptions;
+	profiles: Profiles;
+	calls: Calls;
+	/** The station of each call, indexing `stations`. */
+	station: Int32Array;
+	/** Per trip, the trip the same vehicle runs next, or -1. */
+	nextTrip: Int32Array;
+	trips: Trips;
+	stations: Place[];
+}
+
 const CONTRACT_VERSION = '3';
 const FILES = ['nodes.parquet', 'edges.parquet', 'weights.parquet'];
 const ANALYSIS_FILES = ['walks.parquet', 'contexts.parquet', 'cuts.parquet'];
+const DELAY_FILES = ['delay_calls.parquet', 'delay_trips.parquet', 'delay_stations.parquet'];
 
 async function download(base: string, file: string): Promise<Response> {
 	const response = await fetch(`${base}/${file}`);
@@ -146,6 +173,39 @@ export async function loadNetwork(base = '/data'): Promise<Network> {
 	};
 	let analysis: Promise<AnalysisData> | undefined;
 
+	const loadDelays = async (): Promise<DelayData> => {
+		const described = (await (await download(base, 'delay.json')).json()) as Pick<
+			DelayData,
+			'date' | 'assumptions' | 'profiles'
+		>;
+		await register(DELAY_FILES);
+		const table = await connection.query(`FROM 'delay_calls.parquet'`);
+		const column = (name: string) => Int32Array.from(table.getChild(name)!.toArray() as Int32Array);
+		const trips = await run<{ line: string; mode: string; headsign: string; next_trip: number }>({
+			sql: `FROM 'delay_trips.parquet'`,
+			params: []
+		});
+		return {
+			...described,
+			calls: {
+				trip: column('trip'),
+				platform: column('platform'),
+				lane: column('lane'),
+				arrival: column('arrival'),
+				departure: column('departure')
+			},
+			station: column('station'),
+			nextTrip: Int32Array.from(trips, (t) => t.next_trip),
+			trips: {
+				line: trips.map((t) => t.line),
+				mode: trips.map((t) => t.mode),
+				headsign: trips.map((t) => t.headsign ?? '')
+			},
+			stations: await run<Place>({ sql: `FROM 'delay_stations.parquet'`, params: [] })
+		};
+	};
+	let delays: Promise<DelayData> | undefined;
+
 	return {
 		meta,
 		stations,
@@ -160,6 +220,7 @@ export async function loadNetwork(base = '/data'): Promise<Network> {
 			return bandRates(Object.fromEntries((await rows(sql, params)).map((r) => [r.band, r.trips])));
 		},
 		analysis: () => (analysis ??= loadAnalysis()),
+		delays: () => (delays ??= loadDelays()),
 		async close() {
 			await connection.close();
 			await db.terminate();

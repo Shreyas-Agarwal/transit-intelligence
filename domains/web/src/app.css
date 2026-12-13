@@ -51,6 +51,11 @@
 	--sw3: 3.8;
 	--hw: 500;
 	--accent: #ff4b1f;
+	/* Secondary, tertiary and further delays; validated for colour blindness, and
+	   always drawn solid, dashed and dotted as well. */
+	--delay1: #c62f1d;
+	--delay2: #d99a00;
+	--delay3: #15855a;
 
 	/* The optional mode view: muted, like printed inks. No orange or red, which
 	   mean a difference from the timetable. Every pair checked for colour-blind
@@ -64,6 +69,9 @@
 }
 
 :root[data-theme='dark'] {
+	--delay1: #e0453a;
+	--delay2: #c49200;
+	--delay3: #10a890;
 	color-scheme: dark;
 	--paper: #0a0a0a;
 	--plate: #111110;

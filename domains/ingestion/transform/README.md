@@ -229,3 +229,34 @@ process, not your desktop:
 systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0 \
   uv run python -m ingestion.transform latest
 ```
+
+## Delay cascades
+
+`uv run python -m ingestion.transform.cascade_sweep --date 2026-12-09` holds every trip at every
+stop it leaves inside the region between 07:00 and 08:00, once for 3, 5 and 8 minutes, and records
+what that does to other trips. It reads the latest static Silver snapshot and writes `runs.parquet`,
+`stations.parquet` and `summary.json` to `data/silver/cascade/<snapshot>/<date>-<hour>-<name>/`.
+
+The rules are in `ingestion/transform/cascade.py`. A late vehicle delays others in three ways:
+
+- vehicles behind it on the same stretch between two stops cannot pass it (tram, train and
+  funicular whatever the line; bus within its own line);
+- it keeps a platform that another vehicle is due at, where a platform holds as many vehicles as the
+  timetable itself ever puts there at once;
+- the next trip of its block cannot start until it has arrived.
+
+With no delay injected nothing is late. The dwell, clearance, layover and headway times are
+assumptions (`--occupancy`, `--clearance`, `--min-dwell`, `--min-layover`, `--headway`, in seconds;
+`--name` keeps the outputs apart). Track layout, junctions, signalling, passenger demand and
+dispatching are not modelled, so use the results to compare places and trips, not to predict minutes.
+
+`uv run python -m ingestion.transform.cascade_experiments --date 2026-12-09` runs that sweep for
+each hour from 06:00 to 22:00, with delays of 10 to 30 minutes at 07:00 and 11:00 as well. It writes
+`runs.parquet`, `stations.parquet` and `experiments.json` to
+`data/silver/cascade/<snapshot>/<date>-experiments/`: the same holds at different hours, early
+against late along a trip, how the effect grows with the delay, and where delays do the most from
+against where the lateness lands. It takes about seven minutes on three workers.
+
+When experiments exist for the snapshot, `export_web` also writes the Delays page's files:
+`delay_calls.parquet`, `delay_trips.parquet`, `delay_stations.parquet` and `delay.json` (the day of
+the latest experiments, the assumptions and the profiles).
