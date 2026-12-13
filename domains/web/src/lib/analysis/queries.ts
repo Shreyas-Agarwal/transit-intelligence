@@ -70,3 +70,36 @@ export function walksQuery(limit: number): Query {
 		params: [limit, limit]
 	};
 }
+
+/** The figures of every day type, band and walking limit, computed by `resilience.py`. */
+export function contextsQuery(): Query {
+	return {
+		sql: `
+			SELECT day, band, walk_m, stations, links, station_cuts, link_cuts, departures,
+			       departures_behind
+			FROM 'contexts.parquet'`,
+		params: []
+	};
+}
+
+/** Every closure that cuts something off, worst first within its context. */
+export function cutsQuery(): Query {
+	return {
+		sql: `
+			SELECT day, band, walk_m, kind, CAST(station_key AS DOUBLE) AS station,
+			       CAST(other_station_key AS DOUBLE) AS other, departures_cut AS departures,
+			       to_json(cut_station_keys)::VARCHAR AS cut
+			FROM 'cuts.parquet'
+			ORDER BY stations_cut DESC, departures_cut DESC, station_key`,
+		params: []
+	};
+}
+
+/** What only the analysis page needs about each station. */
+export function centralityQuery(): Query {
+	return {
+		sql: `
+			SELECT CAST(station_key AS DOUBLE) AS key, inside, betweenness FROM 'nodes.parquet'`,
+		params: []
+	};
+}
