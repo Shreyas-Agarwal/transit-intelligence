@@ -1,0 +1,31 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { check } from './check-deploy.mjs';
+
+let root;
+const add = async (file, bytes) => {
+	await mkdir(dirname(join(root, file)), { recursive: true });
+	await writeFile(join(root, file), Buffer.alloc(bytes));
+};
+
+beforeAll(async () => {
+	root = await mkdtemp(join(tmpdir(), 'deploy-'));
+	await add('network.html', 10);
+	await add('data/meta.json', 10);
+});
+afterAll(() => rm(root, { recursive: true }));
+
+describe('check', () => {
+	it('refuses a build without the published data', async () => {
+		await expect(check(root)).rejects.toThrow('data/published/index.json');
+	});
+
+	it('adds up every file and refuses too many', async () => {
+		await add('data/published/index.json', 999_980);
+		expect(await check(root)).toBe(1);
+		await expect(check(root, 0.5)).rejects.toThrow('over the 0.5 MB limit');
+	});
+});
