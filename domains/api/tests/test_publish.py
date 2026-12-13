@@ -1,0 +1,115 @@
+"""The export over the small Silver files of test_api."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from transit_api.main import app
+from transit_api.publish import main
+
+from .test_api import MONDAY, TUESDAY, write_timetable
+
+CONFIG = {
+    "dates": [str(TUESDAY)],
+    "pairs": [
+        {"old": str(MONDAY), "new": str(TUESDAY)},
+        {"old": str(MONDAY), "new": str(MONDAY), "old_timetable": "feed_1"},
+    ],
+}
+
+
+@pytest.fixture(autouse=True)
+def silver(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("GTFS_S_SILVER_DIR", str(tmp_path / "silver"))
+    write_timetable(tmp_path / "silver", "feed_1")
+    write_timetable(tmp_path / "silver", "feed_2")
+
+
+def export(tmp_path: Path, config: object = CONFIG, *extra: str) -> int:
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config))
+    return main(["--config", str(path), "--out", str(tmp_path / "out"), *extra])
+
+
+def contents(out: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(out)): p.read_bytes() for p in out.rglob("*") if p.is_file()}
+
+
+def test_files_are_the_api_responses(tmp_path):
+    assert export(tmp_path) == 0
+    client = TestClient(app)
+    out = tmp_path / "out"
+    run = client.get("/api/vehicles", params={"date": str(TUESDAY)})
+    assert (out / f"run/{TUESDAY}.json").read_bytes() == run.content
+    for pair in CONFIG["pairs"]:
+        old = f"{pair['old']}@feed_1" if "old_timetable" in pair else pair["old"]
+        answer = client.get("/api/compare", params=pair)
+        assert (out / f"compare/{old}__{pair['new']}.json").read_bytes() == answer.content
+
+
+def test_the_index_describes_the_files(tmp_path):
+    assert export(tmp_path) == 0
+    written = contents(tmp_path / "out")
+    index = json.loads(written.pop("index.json"))
+    assert index["format"] == 1
+    assert index["dates"] == [str(TUESDAY)]
+    assert index["timetables"] == TestClient(app).get("/api/timetables").json()
+    assert [p["file"] for p in index["pairs"]] == [
+        f"compare/{MONDAY}__{TUESDAY}.json",
+        f"compare/{MONDAY}@feed_1__{MONDAY}.json",
+    ]
+    assert index["files"] == {
+        name: {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+        for name, body in written.items()
+    }
+
+
+def test_a_second_export_is_identical(tmp_path):
+    assert export(tmp_path) == 0
+    first = contents(tmp_path / "out")
+    assert export(tmp_path) == 0
+    assert contents(tmp_path / "out") == first
+
+
+def test_what_is_no_longer_listed_is_removed(tmp_path):
+    assert export(tmp_path) == 0
+    assert export(tmp_path, {"dates": [str(MONDAY)], "pairs": []}) == 0
+    assert set(contents(tmp_path / "out")) == {"index.json", f"run/{MONDAY}.json"}
+
+
+def test_a_date_no_timetable_covers_fails(tmp_path, capsys):
+    assert export(tmp_path, {"dates": ["2020-01-01"], "pairs": []}) == 1
+    assert "No timetable covers 2020-01-01" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_over_the_size_limit_nothing_is_written(tmp_path, capsys):
+    assert export(tmp_path, CONFIG, "--max-mb", "0.0001") == 1
+    assert "limit" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_another_folder_is_left_alone(tmp_path):
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out/notes.txt").write_text("mine")
+    assert export(tmp_path) == 1
+    assert contents(tmp_path / "out") == {"notes.txt": b"mine"}
+
+
+def test_labels_reach_the_index_and_not_the_query(tmp_path):
+    pair = {"old": str(MONDAY), "new": str(TUESDAY), "label": "A week"}
+    config = {"dates": [str(MONDAY)], "pairs": [pair], "labels": {str(MONDAY): "Holiday"}}
+    assert export(tmp_path, config) == 0
+    index = json.loads((tmp_path / "out/index.json").read_bytes())
+    assert index["labels"] == {str(MONDAY): "Holiday"}
+    assert index["pairs"][0]["label"] == "A week"
+
+
+def test_a_label_needs_its_date(tmp_path, capsys):
+    assert export(tmp_path, {"dates": [], "pairs": [], "labels": {str(MONDAY): "Holiday"}}) == 1
+    assert "not listed" in capsys.readouterr().err

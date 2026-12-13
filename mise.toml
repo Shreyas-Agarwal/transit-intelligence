@@ -46,6 +46,11 @@ description = "Run the API on http://127.0.0.1:8000, reloading on changes (domai
 dir = "domains/api"
 run = "make dev"
 
+[tasks."publish:data"]
+description = "Export the public site's Compare and Run data from local Silver (ADR 0020)"
+dir = "domains/api"
+run = "make publish-data"
+
 [tasks."web:dev"]
 description = "Run the web app's dev server on http://localhost:5173 (domains/web/README.md)"
 dir = "domains/web"

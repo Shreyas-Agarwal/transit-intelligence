@@ -29,3 +29,25 @@ uv run python -m ingestion.transform --version <snapshot>
   `old_timetable` and `new_timetable` name a publication.
 - `GET /api/vehicles?date=YYYY-MM-DD`: every trip on the road that day, with its times at each
   station.
+
+## Published data
+
+The public site has no API: it reads a set of this API's responses written to files
+([ADR 0020](../../docs/architecture/adr/0020-static-published-dataset.md)). From the repository
+root:
+
+```bash
+mise run publish:data
+```
+
+[published.config.json](../web/published.config.json) lists the dates and comparison pairs. A pair
+may name a publication on either side with `old_timetable` and `new_timetable`. Dates and pairs may
+carry labels for the site, which opens on the first pair. The output goes to
+`domains/web/static/data/published`, which is not committed:
+
+- `run/<date>.json`: the body of `/api/vehicles`.
+- `compare/<old>__<new>.json`: the body of `/api/compare`; a named publication follows its date
+  after `@`.
+- `index.json`: the format number, what was published, and each file's size and SHA-256.
+
+The command prints every file's size and writes nothing above 70 MB in total (`--max-mb`).
