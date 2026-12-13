@@ -264,6 +264,9 @@
 					</svg>
 					Country border
 				</span>
+				<a class="lnk credit" href="https://opentransportdata.swiss">
+					Timetable data: opentransportdata.swiss
+				</a>
 				<a class="lnk credit" href="https://www.openstreetmap.org/copyright">
 					Water and borders © OpenStreetMap contributors
 				</a>
