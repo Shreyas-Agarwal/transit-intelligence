@@ -52,13 +52,14 @@
 	--hw: 500;
 	--accent: #ff4b1f;
 
-	/* The optional mode view. No orange or red: that is reserved for delays.
-	   Checked for colour-blind separation on this surface. */
-	--m-rail: #4a3aa7;
-	--m-tram: #d4548a;
-	--m-bus: #008300;
-	--m-ferry: #3d8fe0;
-	--m-funicular: #c28d00;
+	/* The optional mode view: muted, like printed inks. No orange or red, which
+	   mean a difference from the timetable. Every pair checked for colour-blind
+	   separation and contrast on this surface. */
+	--m-rail: #3057a3;
+	--m-tram: #812e63;
+	--m-bus: #416800;
+	--m-ferry: #2e97b3;
+	--m-funicular: #ad8100;
 	--m-other: #8c8c88;
 }
 
@@ -86,11 +87,11 @@
 	--sw2: 2.1;
 	--sw3: 3.3;
 	--hw: 400;
-	--m-rail: #7a6ad8;
-	--m-tram: #d55181;
-	--m-bus: #008300;
-	--m-ferry: #1aa3c8;
-	--m-funicular: #b8960b;
+	--m-rail: #4972c0;
+	--m-tram: #954074;
+	--m-bus: #527a19;
+	--m-ferry: #19b1bf;
+	--m-funicular: #c29528;
 	--m-other: #6a6a66;
 }
 
