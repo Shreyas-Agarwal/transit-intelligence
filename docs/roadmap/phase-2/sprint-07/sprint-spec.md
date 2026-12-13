@@ -116,7 +116,7 @@ The order follows the dependencies and is not reshuffled to fit the dates. A sli
 
 ## Out of Scope
 
-The city selector in the web app, cities other than Zurich, OpenStreetMap or swisstopo polygons, national graph analytics (betweenness, gateways, cuts), the operator and tariff-network mapping, a national map view, real time, deployment.
+The city selector in the web app, cities other than Zurich, OpenStreetMap or swisstopo polygons, national graph analytics (betweenness, gateways, cuts), the operator and tariff-network mapping, a national map view, real time. Deployment is no longer out of scope ([ADR 0020](../../../architecture/adr/0020-static-published-dataset.md)).
 
 These are planned for Sprint 08: the city selector, polygon boundaries and the first other Swiss cities, national analytics, how Zurich connects to the rest of the country, and the operator mapping.
 

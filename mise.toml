@@ -51,6 +51,11 @@ description = "Export the public site's Compare and Run data from local Silver (
 dir = "domains/api"
 run = "make publish-data"
 
+[tasks."publish"]
+description = "Export the data, build the public site and deploy it to Vercel (domains/web/README.md)"
+dir = "domains/web"
+run = "make publish"
+
 [tasks."web:dev"]
 description = "Run the web app's dev server on http://localhost:5173 (domains/web/README.md)"
 dir = "domains/web"

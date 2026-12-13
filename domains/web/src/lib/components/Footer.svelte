@@ -31,7 +31,16 @@
 				</span>
 			</div>
 			<p style="margin:16px 0 0;max-width:420px;font-size:15px;line-height:1.55;color:var(--ink2)">
-				Operational analytics for public transport. Pre-1.0 and built in the open.
+				Operational analytics for public transport. Built in the open.
+			</p>
+			<p style="margin:12px 0 0;max-width:420px;font-size:13px;line-height:1.55;color:var(--ink3)">
+				Timetable data: <a class="lnk" href="https://opentransportdata.swiss">
+					opentransportdata.swiss
+				</a>. Water and borders ©
+				<a class="lnk" href="https://www.openstreetmap.org/copyright">
+					OpenStreetMap contributors
+				</a>,
+				<a class="lnk" href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>.
 			</p>
 		</div>
 		<div style="display:flex;gap:12px 40px;flex-wrap:wrap;font-size:15px;font-weight:500">
