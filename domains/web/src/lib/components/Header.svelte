@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { toggleTheme } from '#lib/theme.ts';
+
+	// `compact` is the network page's bar: the full width, and lower, to leave the map room.
+	let { compact = false }: { compact?: boolean } = $props();
 </script>
 
-<header style="border-bottom:1px solid var(--ink)">
-	<div
-		style="max-width:1328px;margin:0 auto;padding:0 clamp(20px,4vw,56px);box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:16px 32px;flex-wrap:wrap;padding-top:14px;padding-bottom:14px;min-height:72px"
-	>
-		<a href="/" style="display:flex;align-items:center;gap:14px">
+<header class:compact>
+	<div class="bar">
+		<a href="/" class="brand">
 			<svg width="30" height="14" viewBox="0 0 30 14" aria-hidden="true">
 				<circle
 					cx="6.5"
@@ -22,18 +23,17 @@
 					fill="var(--accent)"
 				/>
 			</svg>
-			<span style="font-size:18px;font-weight:600;letter-spacing:-.02em">Transit Intelligence</span>
+			<span class="name">Transit Intelligence</span>
+			{#if compact}<span class="caps">Zurich</span>{/if}
 		</a>
-		<nav style="display:flex;gap:12px 32px;flex-wrap:wrap;font-size:15px;font-weight:500">
-			<a class="lnk" href="/network">Network</a>
+		<nav>
+			<a class="lnk" href="/network" aria-current={compact ? 'page' : undefined}>Network</a>
 			<a class="lnk" href="/#timetable">Timetable</a>
 			<a class="lnk" href="/#reality">Reality</a>
 			<a class="lnk" href="/#method">Method</a>
 		</nav>
-		<div style="display:flex;align-items:center;gap:20px">
-			<a class="lnk" href="https://agarwal.systems" style="font-size:15px;font-weight:500">
-				agarwal.systems ↗
-			</a>
+		<div class="side">
+			<a class="lnk" href="https://agarwal.systems">agarwal.systems ↗</a>
 			<button type="button" class="theme btn-l" onclick={toggleTheme}>
 				<span class="when-light">Dark mode</span>
 				<span class="when-dark">Light mode</span>
@@ -43,14 +43,83 @@
 </header>
 
 <style>
+	header {
+		border-bottom: 1px solid var(--ink);
+	}
+	.bar {
+		max-width: 1328px;
+		min-height: 72px;
+		margin: 0 auto;
+		padding: 14px clamp(20px, 4vw, 56px);
+		box-sizing: border-box;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px 32px;
+	}
+	.brand {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+	}
+	.name {
+		font-size: 18px;
+		font-weight: 600;
+		letter-spacing: -0.02em;
+	}
+	nav {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 12px 32px;
+		font-size: 15px;
+		font-weight: 500;
+	}
+	nav a {
+		padding: 4px 0;
+		border-bottom: 2px solid transparent;
+	}
+	nav a[aria-current='page'] {
+		border-bottom-color: var(--ink);
+	}
+	.side {
+		display: flex;
+		align-items: center;
+		gap: 20px;
+		font-size: 15px;
+		font-weight: 500;
+	}
+	.compact .bar {
+		max-width: none;
+		min-height: 55px;
+		padding: 8px 24px;
+		gap: 10px 28px;
+	}
+	.compact .brand {
+		gap: 12px;
+	}
+	.compact .name {
+		font-size: 17px;
+	}
+	.compact .caps {
+		margin-left: 8px;
+		font-size: 12px;
+	}
+	.compact nav,
+	.compact .side {
+		font-size: 14px;
+	}
+	.compact nav {
+		column-gap: 28px;
+	}
 	.theme {
-		min-height: 36px;
+		min-height: 32px;
 		padding: 0 12px;
 		border: 1px solid var(--ink);
 		background: transparent;
 		color: var(--ink);
 		font:
-			500 14px 'Inter Tight',
+			500 13px 'Inter Tight',
 			system-ui,
 			sans-serif;
 		cursor: pointer;

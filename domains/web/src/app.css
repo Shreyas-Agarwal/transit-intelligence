@@ -22,8 +22,9 @@
 }
 
 /*
- * Paper and ink. The accent is reserved for where reality diverges from the
- * schedule. `src/lib/map` reads these, so the map follows the theme.
+ * Paper and ink. The accent is reserved for what differs from the timetable:
+ * delays, and changes between two days. `src/lib/map` reads these, so the map
+ * follows the theme.
  */
 :root {
 	color-scheme: light;
@@ -37,8 +38,8 @@
 	--ink3: #6b6b67;
 	--hair: #d4d4cf;
 	--grat: #e6e6e2;
-	--lake: #dfeaf2;
-	--shore: #c2d8e8;
+	--lake: #ecece8;
+	--shore: #d4d4cf;
 	--mid: #8c8c88;
 	--w0: #c4c4bf;
 	--w1: #9a9a96;
@@ -59,13 +60,6 @@
 	--m-ferry: #3d8fe0;
 	--m-funicular: #c28d00;
 	--m-other: #8c8c88;
-
-	/* The comparison of two days: green, red and yellow, set apart by lightness
-	   as well as hue. Checked for colour-blind separation on this surface;
-	   removed is also dashed, and every list entry has a symbol. */
-	--diff-added: #12a594;
-	--diff-removed: #b2182b;
-	--diff-changed: #dca300;
 }
 
 :root[data-theme='dark'] {
@@ -80,8 +74,8 @@
 	--ink3: #9b9b95;
 	--hair: #2a2a28;
 	--grat: #1a1a19;
-	--lake: #101c26;
-	--shore: #1d3242;
+	--lake: #161615;
+	--shore: #242422;
 	--mid: #6a6a66;
 	--w0: #3a3a38;
 	--w1: #66665f;
@@ -98,9 +92,6 @@
 	--m-ferry: #1aa3c8;
 	--m-funicular: #b8960b;
 	--m-other: #6a6a66;
-	--diff-added: #19b3a0;
-	--diff-removed: #d7263d;
-	--diff-changed: #bd9500;
 }
 
 body {
@@ -131,4 +122,43 @@ a {
 :root[data-theme='dark'] .when-light,
 :root:not([data-theme='dark']) .when-dark {
 	display: none;
+}
+
+/* The network page's rail: one set of parts for all three views. */
+.sect {
+	padding: 18px 20px;
+	border-top: 1px solid var(--hair);
+}
+.caps {
+	display: block;
+	font-size: 11px;
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+	font-weight: 500;
+	color: var(--ink3);
+}
+.sect > .caps + *,
+.field-group > .caps + * {
+	margin-top: 8px;
+}
+.field-group + .field-group {
+	margin-top: 18px;
+}
+select.box {
+	appearance: none;
+	width: 100%;
+	height: 40px;
+	padding: 0 32px 0 12px;
+	border: 1px solid var(--ink);
+	border-radius: 0;
+	/* The arrow, drawn so that it follows the theme. */
+	background:
+		linear-gradient(45deg, transparent 50%, var(--ink) 50%) right 16px center / 4px 4px no-repeat,
+		linear-gradient(-45deg, transparent 50%, var(--ink) 50%) right 12px center / 4px 4px no-repeat
+			var(--paper);
+	color: var(--ink);
+	font: inherit;
+	font-size: 14px;
+	font-weight: 500;
+	cursor: pointer;
 }

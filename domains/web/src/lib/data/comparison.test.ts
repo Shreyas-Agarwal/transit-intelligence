@@ -79,7 +79,7 @@ describe('buildDiff', () => {
 		};
 		expect(buildDiff(shared, view).segments.map((s) => [s.state, s.lane])).toEqual([
 			['removed', -0.5],
-			['changed', 0.5]
+			['retimed', 0.5]
 		]);
 	});
 
@@ -100,6 +100,22 @@ describe('buildDiff', () => {
 		const none = { ...view, statuses: new Set<never>() };
 		expect(states(none)).toEqual({ 'S0-S1': 'same', 'S1-S2': 'same', 'S1-S3': 'same' });
 		expect(visibleLines(comparison, none)).toEqual([]);
+	});
+});
+
+describe('map badges', () => {
+	it('writes a changed line’s number on a link it gained', () => {
+		expect(buildDiff(comparison, view).badges).toEqual([
+			{ line: '4', state: 'changed', lon: 8.02, lat: 47 }
+		]);
+	});
+
+	it('writes none for a line whose times alone changed', () => {
+		const retimed = {
+			...comparison,
+			lines: [line('5', { status: 'schedule_changed', segments_kept: [[1, 2]] })]
+		};
+		expect(buildDiff(retimed, view).badges).toEqual([]);
 	});
 });
 

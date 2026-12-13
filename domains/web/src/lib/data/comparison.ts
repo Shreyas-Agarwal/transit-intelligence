@@ -22,15 +22,6 @@ export const STATUS_LABELS: Record<Status, string> = {
 	unchanged: 'Unchanged'
 };
 
-/** A second cue besides colour. */
-export const STATUS_MARKS: Record<Status, string> = {
-	added: '+',
-	removed: '−',
-	route_changed: '↝',
-	schedule_changed: '~',
-	unchanged: '='
-};
-
 export interface TimetableInfo {
 	version: string;
 	first_date: string;
@@ -119,7 +110,8 @@ export function clock(seconds: number | null): string {
 	return hours >= 24 ? `${text} next day` : text;
 }
 
-export type SegmentState = 'added' | 'removed' | 'changed' | 'same';
+/** `changed` is a line whose route changed; `retimed`, one whose times alone did. */
+export type SegmentState = 'added' | 'removed' | 'changed' | 'retimed' | 'same';
 
 export interface DiffSegment {
 	coordinates: [number, number][];
@@ -140,7 +132,16 @@ export interface DiffStop {
 	state: 'added' | 'removed';
 }
 
+/** A line's number, written on the map where it was added, removed or moved. */
+export interface DiffBadge {
+	line: string;
+	state: 'added' | 'removed' | 'changed';
+	lon: number;
+	lat: number;
+}
+
 export interface Diff {
+	badges: DiffBadge[];
 	segments: DiffSegment[];
 	stops: DiffStop[];
 	/** What to zoom to: set when one line is picked out. */
@@ -173,12 +174,12 @@ const LINE_STATE: Record<Status, SegmentState> = {
 	added: 'added',
 	removed: 'removed',
 	route_changed: 'changed',
-	schedule_changed: 'changed',
+	schedule_changed: 'retimed',
 	unchanged: 'same'
 };
 
 /** Side by side order on a shared link. */
-const LANES = ['removed', 'added', 'changed'] as const;
+const LANES = ['removed', 'added', 'changed', 'retimed'] as const;
 
 /**
  * The segments to draw. A listed line is drawn in the colour of its own status,
@@ -194,7 +195,13 @@ export function buildDiff(comparison: Comparison, view: View): Diff {
 		const id = ends.join(':');
 		let found = tallies.get(id);
 		if (!found) {
-			const lines = { added: new Set(), removed: new Set(), changed: new Set(), same: new Set() };
+			const lines = {
+				added: new Set(),
+				removed: new Set(),
+				changed: new Set(),
+				retimed: new Set(),
+				same: new Set()
+			};
 			found = { ends, old: false, new: false, lines: lines as Tally['lines'] };
 			tallies.set(id, found);
 		}
@@ -218,7 +225,7 @@ export function buildDiff(comparison: Comparison, view: View): Diff {
 
 	const own = new Map<string, SegmentState>();
 	if (selected) {
-		const kept = selected.status === 'unchanged' ? 'same' : 'changed';
+		const kept = LINE_STATE[selected.status] === 'same' ? 'same' : 'changed';
 		for (const ends of selected.segments_kept) own.set(ends.join(':'), kept);
 		for (const ends of selected.segments_lost) own.set(ends.join(':'), 'removed');
 		for (const ends of selected.segments_gained) own.set(ends.join(':'), 'added');
@@ -271,5 +278,19 @@ export function buildDiff(comparison: Comparison, view: View): Diff {
 			}
 		}
 	}
-	return { segments, stops, focus: focus.length ? focus : null, picked: selected !== null };
+	const badges: DiffBadge[] = [];
+	for (const line of visibleLines(comparison, view)) {
+		if (selected && line !== selected) continue;
+		const state = LINE_STATE[line.status];
+		if (state !== 'added' && state !== 'removed' && state !== 'changed') continue;
+		// On what is new about it: the links it gained, else those it lost.
+		const links = [line.segments_gained, line.segments_lost, line.segments_kept].find(
+			(l) => l.length
+		);
+		const [a, b] = (links?.[Math.floor(links.length / 2)] ?? []).map((i) => comparison.stations[i]);
+		if (!a || !b || a.lon === null || a.lat === null || b.lon === null || b.lat === null) continue;
+		badges.push({ line: line.line, state, lon: (a.lon + b.lon) / 2, lat: (a.lat + b.lat) / 2 });
+	}
+	const picked = selected !== null;
+	return { badges, segments, stops, focus: focus.length ? focus : null, picked };
 }
