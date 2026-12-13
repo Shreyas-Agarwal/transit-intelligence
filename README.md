@@ -2,7 +2,7 @@
 
 Real-time observability and operational analytics for public transportation networks.
 
-> **Version 1.0.0.** Phase 1 is delivered: the download, the network model, the map, the timetable comparer and the scheduled-vehicle animation run end to end on one machine. Nothing is deployed yet; deployment is coming. See [Running Locally](#running-locally) and [Development Status](#development-status).
+> **Version 1.0.0.** Phase 1 is delivered: the download, the network model, the map, the timetable comparer and the scheduled-vehicle animation run end to end on one machine. A network weak-point analysis and a delay cascade simulation have been added since. Nothing is deployed yet; deployment is coming. See [Running Locally](#running-locally) and [Development Status](#development-status).
 
 Transit Intelligence models a transit network as a temporal graph driven by immutable event streams, exposing how delays, congestion, and instability propagate across the network as they happen.
 
@@ -68,7 +68,7 @@ Transit Intelligence models a transit network as a distributed operational syste
 
 Today the platform runs on one machine. A Rust downloader collects the static feed, a Python
 transform turns it into a typed network model on disk, a read-only API serves timetables from it,
-and a SvelteKit site shows the map, the comparer and the animation. The real-time path is designed
+and a SvelteKit site shows the map, the comparer, the animation, the weak-point analysis and the delay cascades. The real-time path is designed
 but deferred. [ARCHITECTURE.md](docs/ARCHITECTURE.md) shows what is built and what is planned.
 
 ## Technology Stack
@@ -111,7 +111,7 @@ transit-intelligence/
 │   │   ├── extract/        # Rust: ckan (static), realtime, service-alerts
 │   │   └── transform/      # Python: Bronze to Silver, network model
 │   ├── api/                # Python: read-only API over Silver timetables
-│   └── web/                # SvelteKit: home page, network map, comparer, animation
+│   └── web/                # SvelteKit: home page, network map, comparer, animation, analysis, delays
 ├── docs/
 │   ├── architecture/       # ADRs and C4 diagrams
 │   ├── design/             # How components work
@@ -133,6 +133,7 @@ mise run ingestion:gtfs-static    # download the latest Swiss static feed into d
 mise run ingestion:transform      # build Silver and the Zürich network; peaks at about 3 GB of memory
 cd domains/ingestion/transform && uv run python -m ingestion.transform.export_web \
   --out ../../web/static/data --facts ../../web/src/lib/facts.json && cd -
+# for the Delays page, run the experiments first: see the transform README
 mise dev                          # site and API together: http://localhost:5173
 ```
 
@@ -162,6 +163,8 @@ The platform version follows the roadmap phase. Phase 2 will be 2.0.0, because i
 | Web map and home page | Working locally |
 | Timetable comparer on the network page | Working locally |
 | Scheduled-vehicle animation | Working locally |
+| [Network weak points and closures](docs/design/network-resilience.md) | Working locally |
+| [Delay cascade simulation](docs/design/delay-cascade.md) | Working locally |
 | Deployment | Static site on Vercel prepared; not deployed yet |
 | Real-time ingestion and join | Poller written, not verified; deferred |
 
@@ -195,7 +198,7 @@ These repositories evaluate architectural alternatives that inform, but are inte
 - **Network history** — how a network and its scheduled services change between feed versions
 - **Passenger pressure modeling** — inferred transfer pressure, station saturation, and recovery elasticity layered onto the existing operational graph
 - **External system integration** — airport schedules and large-event calendars as upstream pressure sources for downstream congestion
-- **Propagation and resilience research** — delay cascades on the scheduled timetable first, then cascading failure analysis, fragility scoring, and disruption simulation built on top of the observability layer
+- **Propagation and resilience research** — missed transfers and observed delays on top of the scheduled-timetable cascades, then cascading failure analysis, fragility scoring, and disruption simulation built on top of the observability layer
 
 ---
 

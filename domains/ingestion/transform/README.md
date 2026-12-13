@@ -230,6 +230,12 @@ systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0 \
   uv run python -m ingestion.transform latest
 ```
 
+## Weak points
+
+`export_web` also works out, for every day type, time band and walking limit, which station or link
+closures cut others off (`resilience.py`). The rules are in
+[network resilience](../../../docs/design/network-resilience.md).
+
 ## Delay cascades
 
 `uv run python -m ingestion.transform.cascade_sweep --date 2026-12-09` holds every trip at every
@@ -239,11 +245,11 @@ what that does to other trips. It reads the latest static Silver snapshot and wr
 
 The rules are in `ingestion/transform/cascade.py`. A late vehicle delays others in three ways:
 
-- vehicles behind it on the same stretch between two stops cannot pass it (tram, train and
+* vehicles behind it on the same stretch between two stops cannot pass it (tram, train and
   funicular whatever the line; bus within its own line);
-- it keeps a platform that another vehicle is due at, where a platform holds as many vehicles as the
+* it keeps a platform that another vehicle is due at, where a platform holds as many vehicles as the
   timetable itself ever puts there at once;
-- the next trip of its block cannot start until it has arrived.
+* the next trip of its block cannot start until it has arrived.
 
 With no delay injected nothing is late. The dwell, clearance, layover and headway times are
 assumptions (`--occupancy`, `--clearance`, `--min-dwell`, `--min-layover`, `--headway`, in seconds;

@@ -34,6 +34,9 @@ in a web worker, with `src/lib/delays/cascade.ts`, a port of the Python rules th
 against. The port also records which vehicle caused each wait, from which the page tells secondary
 delays (held up by the held trip) from tertiary ones and those further on.
 
+The analysis page reads the same export; see [network resilience](../../docs/design/network-resilience.md)
+and [delay cascades](../../docs/design/delay-cascade.md).
+
 ## Compare and Run without the API
 
 The public site has no server ([ADR 0020](../../docs/architecture/adr/0020-static-published-dataset.md)).
@@ -85,6 +88,7 @@ node scripts/fetch-context.mjs
 | `src/lib/data`       | All data loading (DuckDB WASM and the API)         |
 | `src/lib/map`        | The map, in plain TypeScript                       |
 | `src/lib/components` | Header, footer and the illustrative hero animation |
+| `src/lib/analysis`   | The closure simulation and its queries             |
 | `src/lib/delays`     | The delay simulation and its summaries             |
 | `src/routes`         | The pages                                          |
 | `scripts`            | Builds the context layer                           |

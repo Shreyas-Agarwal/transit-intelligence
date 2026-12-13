@@ -34,6 +34,11 @@ Taking the static path first is a bet that real time is better built on a model 
 
 ---
 
+**Since this was written:** a first version of the scheduled-path cascades, and a static analysis of
+the network's weak points, were [delivered on Zurich](network-analysis-and-delays.md) before Sprint 07.
+
+---
+
 ## Phase order: before and after
 
 | Before | After |

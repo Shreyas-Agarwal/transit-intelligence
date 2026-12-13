@@ -59,6 +59,8 @@ Real-time observability, passenger pressure, external perturbation and simulatio
 | Phase 6    | Global Stress Tests & Interoperability                  | Planned                              |
 | Not placed | Real time, passenger pressure, perturbation, simulation | Deferred                             |
 
+Between Phase 1 and Phase 2, [network analysis and delay cascades](network-analysis-and-delays.md) were delivered on the Zurich network.
+
 The former Phase 1.5 (Zürich canton and ferries) is absorbed into Phase 2, because the national feed includes both. The former Phase 4 (cross-city validation) is replaced by Phases 3 to 6.
 
 ---
@@ -308,7 +310,7 @@ This phase expands the observatory into a broader multimodal mobility intelligen
 
 ### Research & Simulation Layer
 
-Delay cascades on the scheduled timetable, at platform level, are the first step towards this layer and need only the national network.
+Delay cascades on the scheduled timetable, at platform level, are the first step towards this layer. A first version runs on the Zurich network ([delivered 13/12/2026](network-analysis-and-delays.md)).
 
 #### Objective
 
