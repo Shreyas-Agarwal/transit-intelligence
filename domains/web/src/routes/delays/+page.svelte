@@ -374,6 +374,18 @@
 	</svg>
 {/snippet}
 
+{#snippet credit()}
+	<p class="credit">
+		<a class="lnk" href="https://www.openstreetmap.org/copyright">
+			Water and borders © OpenStreetMap contributors
+		</a>
+		·
+		<a class="lnk" href="https://opentransportdata.swiss">
+			Timetable data opentransportdata.swiss
+		</a>
+	</p>
+{/snippet}
+
 <div class="page">
 	<Header compact current="delays" />
 	<main>
@@ -595,15 +607,7 @@
 							Lateness arriving there, all trips added
 						</span>
 					</div>
-					<p class="credit">
-						<a class="lnk" href="https://www.openstreetmap.org/copyright">
-							Water and borders © OpenStreetMap contributors
-						</a>
-						·
-						<a class="lnk" href="https://opentransportdata.swiss">
-							Timetable data opentransportdata.swiss
-						</a>
-					</p>
+					{@render credit()}
 				</div>
 				<div class="player">
 					<div class="transport">
@@ -725,6 +729,7 @@
 							/>
 						</section>
 					</div>
+					{@render credit()}
 				</div>
 			{/if}
 
@@ -995,6 +1000,12 @@
 		margin: 0;
 		font-size: 11px;
 		color: var(--ink3);
+	}
+	/* The profiles scroll, so their credit follows the charts. */
+	.profiles > .credit {
+		position: static;
+		padding: 12px 24px;
+		border-top: 1px solid var(--ink);
 	}
 	.player {
 		display: grid;
