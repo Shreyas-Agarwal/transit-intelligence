@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -8 30 30">
+	<!-- The mark beside the name in the header, with its two themes. -->
+	<style>
+		.ring { fill: #f5f5f2; stroke: #0a0a0a }
+		.line { stroke: #0a0a0a }
+		@media (prefers-color-scheme: dark) {
+			.ring { fill: #0a0a0a; stroke: #f5f5f2 }
+			.line { stroke: #f5f5f2 }
+		}
+	</style>
+	<circle class="ring" cx="6.5" cy="7" r="4.75" stroke-width="1.6" />
+	<path class="line" d="M11.5 7H19" stroke-width="1.6" />
+	<circle cx="23.5" cy="7" r="5.5" fill="#ff4b1f" />
+</svg>

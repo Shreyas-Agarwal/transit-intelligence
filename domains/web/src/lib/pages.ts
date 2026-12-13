@@ -34,6 +34,12 @@ export const PAGES: Page[] = [
 	}
 ];
 
+/** The share image, `static/og.png`: the network around Zurich, one size for every page. */
+const IMAGE = {
+	url: `${SITE_URL}/og.png`,
+	alt: 'Transit Intelligence: the Zurich public transport network drawn from its timetable.'
+};
+
 const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
 
 /** The tags for the page at `path` besides its title, which the page sets itself, or nothing for a path that is not one. */
@@ -48,6 +54,12 @@ export function headTags(path: string): string {
 		`<meta property="og:type" content="website" />`,
 		`<meta property="og:title" content="${title}" />`,
 		`<meta property="og:description" content="${description}" />`,
-		`<meta property="og:url" content="${url}" />`
+		`<meta property="og:url" content="${url}" />`,
+		`<meta property="og:image" content="${IMAGE.url}" />`,
+		`<meta property="og:image:width" content="1200" />`,
+		`<meta property="og:image:height" content="630" />`,
+		`<meta property="og:image:alt" content="${IMAGE.alt}" />`,
+		// X reads the title, description and image from the tags above.
+		`<meta name="twitter:card" content="summary_large_image" />`
 	].join('\n');
 }
