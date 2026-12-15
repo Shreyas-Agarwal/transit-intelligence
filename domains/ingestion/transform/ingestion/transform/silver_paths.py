@@ -63,6 +63,16 @@ def cascade_root() -> Path:
     return repo_root / "data" / "silver" / source_id() / "cascade"
 
 
+def city_root(city_id: str) -> Path:
+    """`<repo_root>/data/silver/<source_id>/city/<city_id>` by default; `GTFS_S_SILVER_CITY_DIR`
+    names the directory that holds the cities. Where a city's view of each snapshot is cached."""
+    city_dir = os.environ.get("GTFS_S_SILVER_CITY_DIR")
+    if city_dir:
+        return Path(city_dir) / city_id
+    repo_root = Path(__file__).resolve().parents[5]
+    return repo_root / "data" / "silver" / source_id() / "city" / city_id
+
+
 class SilverLayout:
     def __init__(self, root: Path | None = None) -> None:
         self.root = root or silver_root()

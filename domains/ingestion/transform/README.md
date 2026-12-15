@@ -65,8 +65,10 @@ is `4`. In brief:
   `identity_aliases.csv` keeps a station's identity across a renumbering or merge.
 * **Unknown columns** are preserved and listed. A source column using a name the pipeline
   reserves is kept as `src_<name>`.
-* **No region.** Silver is national; a city is a view applied later. Until the city view exists,
-  `region.py` holds the Zurich box that the web export and the delay sweeps apply on read.
+* **No region.** Silver is national; a city is a view over it (`city.py`, `city_view.py`,
+  `cities.toml`, [ADR 0023](../../../docs/architecture/adr/0023-city-list-and-city-view.md)).
+  Until the export and the delay sweeps take a city, `region.py` holds the Zurich box they apply
+  on read.
 * **Source namespace** (`source.py`): `source_id` (`ch-opentransportdata`, or `GTFS_S_SOURCE_ID`) is in
   every path and hashed into every derived key.
 
@@ -155,6 +157,15 @@ suitability.json            what this snapshot is fit for
 * **Structure check** (`graph.structure_info`): one node per station, one edge per station pair and
   mode, every edge and transfer ends at a node. A breach raises, so the graph is not published.
   National counts: [research/national-network.md](../../../docs/research/national-network.md).
+
+### Cities (`data/silver/<source_id>/city/<city>/<version>/`)
+
+`cities.toml` lists the cities, each with a boundary: a box, a swisstopo municipality polygon
+from `boundaries/` (fetched with `tools/fetch_boundaries.py`), or a union of those.
+`python -m ingestion.transform.city_view zurich [--version V]
+[--rebuild]` cuts one out of the latest national snapshot: its stations (inside and boundary),
+edges, weights, transfers, hubs, trips per weekday, `node_metrics` with exact betweenness, busiest
+corridors, and suitability judged on its own trips. Under 4 s and 1 GB for a city.
 
 ## Running it
 
