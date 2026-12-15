@@ -14,12 +14,13 @@ SEVEN = 7 * 3600
 
 def _silver(root: Path) -> Path:
     """Two trams over A-B-C a few minutes apart, and a bus that shares platform B.
-    Stop `x` is outside the region. The bus block runs a second trip back."""
+    Stop `x` is outside the Zurich box. The bus block runs a second trip back."""
     tables = {
         "stops": {
             "stop_id": ["a", "b", "c", "x"],
             "station_id": ["A", "B", "C", "X"],
-            "geographic_scope": ["inside", "inside", "inside", "outside"],
+            "stop_lat": [47.37, 47.38, 47.39, 47.0],
+            "stop_lon": [8.54, 8.55, 8.56, 8.0],
         },
         "routes": {
             "route_id": ["t2", "t3", "b1"],
@@ -56,7 +57,12 @@ def _silver(root: Path) -> Path:
         "departure_secs": [SEVEN + at for _, _, at in stop_times],
     }
     for name, columns in tables.items():
-        pl.DataFrame(columns).write_parquet(root / f"{name}.parquet")
+        if name in ("stop_times", "service_days"):
+            (root / name).mkdir()
+            part = "bucket" if name == "stop_times" else "part"
+            pl.DataFrame(columns).write_parquet(root / name / f"{part}=00.parquet")
+        else:
+            pl.DataFrame(columns).write_parquet(root / f"{name}.parquet")
     return root
 
 
@@ -93,8 +99,8 @@ def test_platform_capacity_is_that_of_the_whole_day(tmp_path: Path):
     pl.concat([trips, extra, extra.with_columns(trip_id=pl.lit("late2"))]).write_parquet(
         silver / "trips.parquet"
     )
-    stop_times = pl.read_parquet(silver / "stop_times.parquet")
-    pl.concat([stop_times, evening]).write_parquet(silver / "stop_times.parquet")
+    bucket = silver / "stop_times" / "bucket=00.parquet"
+    pl.concat([pl.read_parquet(bucket), evening]).write_parquet(bucket)
 
     peak = load_peak(silver, DAY, 7)
 

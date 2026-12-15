@@ -25,9 +25,9 @@ from .cascade_export import FILES as DELAY_FILES
 from .cascade_export import export_delays, latest_experiments
 from .contract import CONTRACT_VERSION
 from .paths import bronze_root, is_snapshot_dir
+from .region import ZurichConfig, inside
 from .resilience import ALL_DAY, cut_impacts, walk_links
 from .silver_paths import SilverLayout, cascade_root, graph_root, silver_root
-from .subset import ZurichConfig
 
 # The cases the home page quotes: weak points on weekdays with walks up to this
 # far, and how often holds of these lengths make no other trip late.
@@ -96,7 +96,7 @@ def export_web(out: Path, version: str | None = None) -> dict[str, object]:
         "station_name",
         "station_lon",
         "station_lat",
-        (pl.col("geographic_scope") == "inside").fill_null(False).alias("inside"),
+        inside("station_lat", "station_lon").alias("inside"),
         "betweenness",
     )
     edges = (

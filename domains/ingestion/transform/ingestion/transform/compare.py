@@ -52,6 +52,12 @@ class Comparison:
 
 
 def _read(directory: Path, name: str) -> pl.DataFrame:
+    if name == "stop_times":
+        # Partitioned in buckets. Joined whole, so only fit for a small feed until the comparer
+        # works through a city view (Sprint 07, Objective 5).
+        return pl.read_parquet(directory / "stop_times" / "bucket=*.parquet")
+    if name == "service_days":
+        return pl.read_parquet(directory / "service_days" / "part=*.parquet")
     return pl.read_parquet(directory / f"{name}.parquet")
 
 

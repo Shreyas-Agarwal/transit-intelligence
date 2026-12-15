@@ -22,7 +22,6 @@ def _experiments(tmp_path: Path, monkeypatch) -> Path:
             "station_name": ["Aplatz", "Bplatz", "Cplatz", "Xdorf", "Elsewhere"],
             "station_lat": [47.37, 47.38, 47.39, 47.0, 46.0],
             "station_lon": [8.54, 8.55, 8.56, 8.0, 7.0],
-            "geographic_scope": ["inside", "inside", "inside", "outside", "outside"],
         }
     ).write_parquet(silver / "stations.parquet")
     monkeypatch.setenv("GTFS_S_SILVER_DIR", str(tmp_path / "static"))

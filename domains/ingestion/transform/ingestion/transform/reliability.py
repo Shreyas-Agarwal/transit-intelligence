@@ -583,32 +583,12 @@ def conform(tables: dict[str, pl.LazyFrame]) -> Conformed:
 
 _STATES = pl.Enum(["resolved", "missing", "unresolved"])
 _ARTIFACT_REFERENCES: tuple[tuple[tuple[str, ...], str, tuple[str, ...], str], ...] = (
-    (
-        ("stop_times", "internal_stop_times", "crossing_stop_times"),
-        "trip_id",
-        ("trips",),
-        "trip_id",
-    ),
-    (
-        ("stop_times", "internal_stop_times", "crossing_stop_times"),
-        "stop_id",
-        ("stops",),
-        "stop_id",
-    ),
-    (("trips", "internal_trips", "crossing_trips"), "route_id", ("routes",), "route_id"),
-    (
-        ("trips", "internal_trips", "crossing_trips"),
-        "service_id",
-        ("calendar", "calendar_dates"),
-        "service_id",
-    ),
-    (
-        ("routes", "internal_routes", "crossing_routes", "mixed_routes"),
-        "agency_id",
-        ("agency",),
-        "agency_id",
-    ),
-    (("stops", "internal_stops"), "parent_station", ("stops",), "stop_id"),
+    (("stop_times",), "trip_id", ("trips",), "trip_id"),
+    (("stop_times",), "stop_id", ("stops",), "stop_id"),
+    (("trips",), "route_id", ("routes",), "route_id"),
+    (("trips",), "service_id", ("calendar", "calendar_dates"), "service_id"),
+    (("routes",), "agency_id", ("agency",), "agency_id"),
+    (("stops",), "parent_station", ("stops",), "stop_id"),
 )
 
 
@@ -632,36 +612,41 @@ def _state(df: pl.DataFrame, column: str, parent_ids: pl.DataFrame) -> pl.Expr:
     )
 
 
-def mark_relationships(
-    artifacts: dict[str, pl.DataFrame], conformed: Conformed
-) -> dict[str, pl.DataFrame]:
-    """Adds `<column>_state` beside every reference in the Silver artifacts, and
-    `sequence_state` / `calendar_state` to trips."""
-    out = dict(artifacts)
-    for names, column, parents, parent_column in _ARTIFACT_REFERENCES:
+ReferenceIds = dict[tuple[str, str], pl.DataFrame]
+
+
+def reference_ids(conformed: Conformed) -> ReferenceIds:
+    """For each `(artifact column)` reference, the ids it may resolve to. Computed once, so
+    `stop_times` can be marked a bucket at a time."""
+    out: ReferenceIds = {}
+    for _names, column, parents, parent_column in _ARTIFACT_REFERENCES:
         frames = [
             conformed.tables[p].select(clean(parent_column).alias("_ref"))
             for p in parents
             if p in conformed.tables
             and parent_column in conformed.tables[p].collect_schema().names()
         ]
-        ids = (
+        out[(parents[0], column)] = (
             pl.concat(frames).drop_nulls().unique().collect(engine="streaming")
             if frames
             else pl.DataFrame(schema={"_ref": pl.String})
         )
-        for name in names:
-            df = out.get(name)
-            if df is None or column not in df.columns:
-                continue
-            out[name] = df.with_columns(_state(df, column, ids).alias(f"{column}_state"))
+    return out
 
-    broken = conformed.broken_trips["trip_id"].implode()
-    incomplete = conformed.incomplete_services["service_id"].implode()
-    for name in ("trips", "internal_trips", "crossing_trips"):
-        df = out.get(name)
-        if df is None:
-            continue
+
+def mark_frame(
+    name: str, df: pl.DataFrame, ids: ReferenceIds, conformed: Conformed
+) -> pl.DataFrame:
+    """Adds `<column>_state` beside every reference in one Silver artifact, and
+    `sequence_state` / `calendar_state` to trips."""
+    for names, column, parents, _parent_column in _ARTIFACT_REFERENCES:
+        if name in names and column in df.columns:
+            df = df.with_columns(
+                _state(df, column, ids[(parents[0], column)]).alias(f"{column}_state")
+            )
+    if name == "trips":
+        broken = conformed.broken_trips["trip_id"].implode()
+        incomplete = conformed.incomplete_services["service_id"].implode()
         states = [
             pl.when(pl.col("trip_id").is_in(broken))
             .then(pl.lit("broken"))
@@ -675,5 +660,5 @@ def mark_relationships(
                 .otherwise(pl.lit("complete"))
                 .alias("calendar_state")
             )
-        out[name] = df.with_columns(states)
-    return out
+        df = df.with_columns(states)
+    return df

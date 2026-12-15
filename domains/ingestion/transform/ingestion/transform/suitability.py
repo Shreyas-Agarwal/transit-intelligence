@@ -3,7 +3,7 @@
 Accepting a snapshot says its data can be trusted as far as the diagnostics
 describe; it does not say it fits every purpose. Each use gets `suitable`,
 `degraded` or `unsuitable`, with the reasons. The verdict weighs what the
-defects *touch* in the region, not only how many there are.
+defects *touch* in the network, not only how many there are.
 
 It covers defects the pipeline can detect. It cannot tell that the publisher
 left a trip out.
@@ -20,7 +20,7 @@ from .graph import TransitGraph
 from .reliability import Check, Severity
 
 HUB_COUNT = 50
-# Share of a station's regional stop events in broken trips above which its
+# Share of a station's stop events in broken trips above which its
 # topology can't be relied on.
 STATION_DEFECT_SHARE = 0.001
 BROKEN_TRIP_SHARE = 0.001
@@ -53,8 +53,8 @@ RELEVANT: dict[str, tuple[str, ...]] = {
 
 
 @dataclass
-class RegionFacts:
-    """What the defects touch inside the region."""
+class NetworkFacts:
+    """What the defects touch in the network."""
 
     broken_trip_share: float = 0.0
     incomplete_service_trips: int = 0
@@ -64,46 +64,78 @@ class RegionFacts:
     defective_stations: frozenset[str] = field(default_factory=frozenset)
 
 
-def region_facts(artifacts: dict[str, pl.DataFrame]) -> RegionFacts:
-    """Measured on the marked Silver artifacts (`reliability.mark_relationships`)."""
-    trips, stop_times, stops = artifacts["trips"], artifacts["stop_times"], artifacts["stops"]
-    facts = RegionFacts()
-    if "sequence_state" in trips.columns and trips.height:
-        facts.broken_trip_share = float((trips["sequence_state"] == "broken").mean())  # pyright: ignore[reportArgumentType]
-    if "calendar_state" in trips.columns:
-        facts.incomplete_service_trips = int((trips["calendar_state"] == "incomplete").sum())
+class FactsCollector:
+    """Measures `NetworkFacts` over `stop_times` a bucket at a time (`add`), then settles it
+    against the whole `trips` and `stops` tables (`finish`)."""
 
-    if stop_times.height:
-        times = [c for c in ("arrival_secs", "departure_secs") if c in stop_times.columns]
-        facts.untimed_event_share = (
-            float(stop_times.select(pl.any_horizontal(pl.col(times).is_null()).mean()).item())
-            if len(times) == 2
-            else 1.0
-        )
-        states = [c for c in ("stop_id_state", "trip_id_state") if c in stop_times.columns]
+    def __init__(self, stops: pl.DataFrame, broken_trip_ids: pl.DataFrame) -> None:
+        self._station_of = stops.select("stop_id", "station_id")
+        self._broken = broken_trip_ids["trip_id"].implode()
+        self._events = 0
+        self._untimed = 0
+        self._unresolved = 0
+        self._times_present = True
+        self._per_station: list[pl.DataFrame] = []
+        self._trips = pl.DataFrame()
+
+    def add(self, rows: pl.DataFrame) -> None:
+        """One marked `stop_times` bucket (`reliability.mark_frame`)."""
+        self._events += rows.height
+        times = [c for c in ("arrival_secs", "departure_secs") if c in rows.columns]
+        if len(times) == 2:
+            self._untimed += int(
+                rows.select(pl.any_horizontal(pl.col(times).is_null()).sum()).item()
+            )
+        else:
+            self._times_present = False
+        states = [c for c in ("stop_id_state", "trip_id_state") if c in rows.columns]
         if states:
-            facts.unresolved_event_share = float(
-                stop_times.select(
-                    pl.any_horizontal(pl.col(states).cast(pl.String) != "resolved").mean()
+            self._unresolved += int(
+                rows.select(
+                    pl.any_horizontal(pl.col(states).cast(pl.String) != "resolved").sum()
                 ).item()
             )
-
-    unlocated = stops.filter(pl.col("location_state") != "ok")["station_id"]
-    broken = trips.filter(pl.col("sequence_state") == "broken")["trip_id"].implode()
-    hit: list[str] = []
-    if len(broken.explode(empty_as_null=False)):
-        hit = (
-            stop_times.lazy()
+        self._per_station.append(
+            rows.lazy()
             .select("trip_id", "stop_id")
-            .join(stops.lazy().select("stop_id", "station_id"), on="stop_id")
+            .join(self._station_of.lazy(), on="stop_id")
             .group_by("station_id")
-            .agg(pl.col("trip_id").is_in(broken).mean().alias("share"))
-            .filter(pl.col("share") > STATION_DEFECT_SHARE)
-            .collect(engine="streaming")["station_id"]
-            .to_list()
+            .agg(
+                pl.len().alias("events"),
+                pl.col("trip_id").is_in(self._broken).sum().alias("broken_events"),
+            )
+            .collect(engine="streaming")
         )
-    facts.defective_stations = frozenset([*unlocated.to_list(), *hit])
-    return facts
+
+    def set_trips(self, trip_states: pl.DataFrame) -> None:
+        """The `sequence_state` / `calendar_state` columns of the marked `trips`."""
+        self._trips = trip_states
+
+    def finish(self, stops: pl.DataFrame) -> NetworkFacts:
+        trips = self._trips
+        facts = NetworkFacts()
+        if "sequence_state" in trips.columns and trips.height:
+            facts.broken_trip_share = float((trips["sequence_state"] == "broken").mean())  # pyright: ignore[reportArgumentType]
+        if "calendar_state" in trips.columns:
+            facts.incomplete_service_trips = int((trips["calendar_state"] == "incomplete").sum())
+        if self._events:
+            facts.untimed_event_share = self._untimed / self._events if self._times_present else 1.0
+            facts.unresolved_event_share = self._unresolved / self._events
+
+        unlocated = stops.filter(pl.col("location_state") != "ok")["station_id"].to_list()
+        hit: list[str] = []
+        if self._per_station:
+            hit = (
+                pl.concat(self._per_station)
+                .group_by("station_id")
+                .agg(pl.col("events").sum(), pl.col("broken_events").sum())
+                .filter(pl.col("broken_events") / pl.col("events") > STATION_DEFECT_SHARE)[
+                    "station_id"
+                ]
+                .to_list()
+            )
+        facts.defective_stations = frozenset([*unlocated, *hit])
+        return facts
 
 
 def critical_stations(graph: TransitGraph) -> tuple[set[str], set[str]]:
@@ -123,7 +155,7 @@ def critical_stations(graph: TransitGraph) -> tuple[set[str], set[str]]:
 
 
 def assess(
-    checks: list[Check], facts: RegionFacts, graph: TransitGraph | None
+    checks: list[Check], facts: NetworkFacts, graph: TransitGraph | None
 ) -> dict[str, dict[str, object]]:
     """Status and reasons for every use. `graph` is None when it couldn't be built."""
     blocking: dict[str, list[str]] = {use: [] for use in USES}
@@ -134,11 +166,11 @@ def assess(
 
     network = blocking["network_construction"]
     if graph is None:
-        network.append("region.graph_build_failed")
+        network.append("network.graph_build_failed")
     if bad_hubs:
-        network.append(f"region.hub_affected: {', '.join(bad_hubs)}")
+        network.append(f"network.hub_affected: {', '.join(bad_hubs)}")
     if facts.broken_trip_share > BROKEN_TRIP_SHARE:
-        network.append(f"region.broken_trip_share={facts.broken_trip_share:.4%}")
+        network.append(f"network.broken_trip_share={facts.broken_trip_share:.4%}")
 
     # What needs a network inherits whatever stops one being built.
     blocking["journey_planning"] += network
@@ -146,21 +178,21 @@ def assess(
 
     if facts.incomplete_service_trips:
         blocking["journey_planning"].append(
-            f"region.incomplete_calendar_trips={facts.incomplete_service_trips}"
+            f"network.incomplete_calendar_trips={facts.incomplete_service_trips}"
         )
     if any(c.check_id == "trips.calendar.absent" for c in checks):
         blocking["journey_planning"].append("trips.calendar.absent")
     if facts.untimed_event_share > UNTIMED_EVENT_SHARE:
         blocking["reliability_analysis"].append(
-            f"region.untimed_event_share={facts.untimed_event_share:.4%}"
+            f"network.untimed_event_share={facts.untimed_event_share:.4%}"
         )
     if bad_bridges:
         blocking["cascading_failure_simulation"].append(
-            f"region.bridge_affected: {', '.join(bad_bridges)}"
+            f"network.bridge_affected: {', '.join(bad_bridges)}"
         )
     if facts.unresolved_event_share > UNRESOLVED_EVENT_SHARE:
         blocking["realtime_propagation"].append(
-            f"region.unresolved_event_share={facts.unresolved_event_share:.4%}"
+            f"network.unresolved_event_share={facts.unresolved_event_share:.4%}"
         )
 
     out: dict[str, dict[str, object]] = {}

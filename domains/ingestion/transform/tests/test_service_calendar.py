@@ -78,3 +78,47 @@ def test_weekday_counts_are_the_weight_denominators():
     assert per_service.filter(pl.col("dow") == 1)["n_dates"].to_list() == [2]  # 2 Mondays
     assert per_weekday.filter(pl.col("dow") == 6).is_empty()  # no Saturdays at all
     assert per_weekday.filter(pl.col("dow") == 1)["n_total"].to_list() == [2]
+
+
+def test_service_days_written_in_parts_equal_the_whole(tmp_path):
+    import datetime as dt
+
+    from ingestion.transform import national
+
+    monkey = national.SERVICE_DAYS_PARTS
+    national.SERVICE_DAYS_PARTS = 3
+    try:
+        calendar = pl.DataFrame(
+            {
+                "service_id": [f"s{i}" for i in range(7)],
+                "monday": ["1"] * 7,
+                **{
+                    d: ["0"] * 7
+                    for d in ("tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+                },
+                "start_date": ["20261207"] * 7,
+                "end_date": ["20261221"] * 7,
+            }
+        )
+        exceptions = pl.DataFrame(
+            {
+                "service_id": ["s1", "s8"],
+                "date": ["20261214", "20261215"],
+                "exception_type": ["2", "1"],
+            }
+        )
+        rows = national.write_service_days(
+            {"calendar": calendar, "calendar_dates": exceptions}, tmp_path
+        )
+    finally:
+        national.SERVICE_DAYS_PARTS = monkey
+    parts = sorted((tmp_path / "service_days").glob("part=*.parquet"))
+    assert len(parts) == 3
+    got = pl.concat([pl.read_parquet(p) for p in parts])
+    assert rows == got.height
+    assert got["service_id"].n_unique() == 8  # s0..s6 plus s8, only in the exceptions
+    assert got.filter(pl.col("service_id") == "s1")["date"].to_list() == [
+        dt.date(2026, 12, 7),
+        dt.date(2026, 12, 21),
+    ]
+    assert got.is_duplicated().sum() == 0

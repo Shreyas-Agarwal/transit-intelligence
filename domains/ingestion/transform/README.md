@@ -24,18 +24,17 @@ For each snapshot, `transform_snapshot`:
 1. Loads every Parquet table the Bronze snapshot contains (`pipeline.py`).
 2. Validates and conforms them (`validate.py`, `reliability.py`) and writes the diagnostics.
    A snapshot that fails stops here: no Silver output is written for it.
-3. Derives the Zurich operational subset per ADR 0011 (`subset.py` — ported
-   from `domains/gtfs_s/scripts/transit_subset/subset_builder.py`, which is
-   unchanged and still there) and publishes every artifact to
-   `data/silver/static/<version>/`, advancing `latest` (`silver_paths.py`) —
+3. Builds the national Silver tables (`national.py`; `partitions.py` for `stop_times`) —
+   no region, no subset ([ADR 0021](../../../docs/architecture/adr/0021-region-free-national-silver.md)) —
+   and publishes every artifact to `data/silver/<source_id>/static/<version>/`, advancing `latest` (`silver_paths.py`) —
    the same directory-per-version + `latest`-symlink convention Bronze uses.
 4. Derives the canonical transit graph (`graph.py`, see below) from that
    *same* snapshot's tables and publishes it to
-   `data/silver/graph/<version>/`, advancing its own `latest`
+   `data/silver/<source_id>/graph/<version>/`, advancing its own `latest`
    (`silver_paths.py:graph_root`) — same layout, separate root. This step is
    isolated from step 3: if graph construction or publishing fails, the
    already-written static Silver output is unaffected, and
-   `data/silver/graph/latest` is simply left pointing at whatever it pointed
+   `latest` of the graph is simply left pointing at whatever it pointed
    at before (see `TransformResult.graph_path`/`.graph_row_counts`, both
    `None` on graph failure).
 
@@ -47,7 +46,7 @@ other downstream consumer — that's out of scope for this stage.
 Types and keys come from [ADR 0015](../../../docs/architecture/adr/0015-transit-network-representation-and-silver-data-contract.md);
 what happens to defects, identity and suitability from
 [ADR 0016](../../../docs/architecture/adr/0016-silver-reliability-model.md). The contract version
-is `3`. In brief:
+is `4`. In brief:
 
 * **Typed** (`contract.py`). Bronze is raw strings; Silver has `Float64` coordinates,
   `Date`s, `Boolean` weekday flags, small ints, and GTFS times as `Int32` **seconds since
@@ -66,8 +65,10 @@ is `3`. In brief:
   `identity_aliases.csv` keeps a station's identity across a renumbering or merge.
 * **Unknown columns** are preserved and listed. A source column using a name the pipeline
   reserves is kept as `src_<name>`.
-* **Two dimensions** per stop and station: `geographic_scope` (`inside` / `outside` / `unknown`,
-  from coordinates) and `network_relation` (`internal` / `boundary` / `external`, from trips).
+* **No region.** Silver is national; a city is a view applied later. Until the city view exists,
+  `region.py` holds the Zurich box that the web export and the delay sweeps apply on read.
+* **Source namespace** (`source.py`): `source_id` (`ch-opentransportdata`, or `GTFS_S_SOURCE_ID`) is in
+  every path and hashed into every derived key.
 
 ### Diagnostics (`data/silver/diagnostics/<version>/`)
 
@@ -90,30 +91,28 @@ pl.read_parquet("data/silver/diagnostics/*/checks.parquet").filter(pl.col("sever
 **Check `suitability.json` before using a snapshot.** Accepted does not mean fit for every use.
 The graph is not published when network construction is `unsuitable`.
 
-### Silver artifacts (`data/silver/static/<version>/`)
-
-`stops` is a fact table (every identifiable Bronze stop, with `geographic_scope`,
-`network_relation`, `location_state`, `station_id`, `station_id_basis`, `station_key`,
-`stop_key`). The rest is the region's slice.
+### Silver artifacts (`data/silver/<source_id>/static/<version>/`)
 
 ```text
-stops  stations  internal_stops                    stop_times  internal_stop_times  crossing_stop_times
-trips  trip_ids  internal_trips  crossing_trips    routes (+mode, line_key)  internal_/crossing_/mixed_routes
-service_days     identity_map   calendar* calendar_dates*  agencies*  frequencies*
-contract.json    suitability.json   quarantine/*
+stops  stations  trips  routes (+mode, line_key)  identity_map  service_days
+calendar* calendar_dates* agencies* frequencies*
+stop_times/bucket=00.parquet … bucket=31.parquet
+contract.json   suitability.json   quarantine/*
 ```
 
-\* only if the Bronze snapshot had that table. `service_days` is `(service_id, date)` for every
-date a region-touching service runs (`calendar` + `calendar_dates` exceptions expanded,
-`service_calendar.py`).
+\* only if the Bronze snapshot had that table. `stops` is every identifiable Bronze stop, with
+`location_state`, `station_id`, `station_id_basis`, `station_key`, `stop_key`. `stop_times` is typed, marked with
+`*_state` columns and stored in 32 trip buckets: a trip's rows are in one file, readers read the files and never
+recompute the bucket. `service_days` is `(service_id, date)` for every date a service runs
+(`calendar` + `calendar_dates` exceptions expanded, `service_calendar.py`).
 
-### The transit network (`data/silver/graph/<version>/`)
+### The transit network (`data/silver/<source_id>/graph/<version>/`)
 
 Built by `graph.py` from the same snapshot (same versioned + `latest` layout, always derived
 from the version being processed). The canonical model is the **station graph**:
 
 ```text
-nodes.parquet               one row per station inside the region or on a regional trip
+nodes.parquet               one row per station a trip calls at
 edges.parquet               directed (source_station, target_station, mode): trip/route/line counts,
                             avg_daily_trips, mean_runtime_s, distance_m, edge_key
 edge_geometry.parquet       (edge_key, geometry_source, coordinates [lon, lat], length_m), one row per edge
@@ -133,9 +132,7 @@ suitability.json            what this snapshot is fit for
   road- and rail-following geometry); edges it omits or draws wrongly stay straight.
 * **No invented links**: a trip with an unusable `stop_sequence`, or one sequence number naming
   two stops, contributes no edges (`broken_sequence_trips` in `diagnostics`).
-* **Bounded**: an edge is kept only when both ends are network nodes. Edges come from the
-  *full* nationwide `stop_times`, not the region-only subset, so trips that enter and leave the
-  region repeatedly, and boundary-to-boundary hops, are counted correctly.
+* **National**: every hop between two stations is an edge; there is no region cut.
 * **Weights** (`edge_weights`): for each `(edge, weekday, time band)`, the average number of trips
   per day over the service calendar — Σ over services of trips × the dates that service runs
   that weekday ÷ the dates of that weekday with any service. Bands by source departure hour:
@@ -164,7 +161,7 @@ uv run python -m ingestion.transform.compare gtfs_fp2026_20260801 gtfs_fp2026_20
 uv run python -m ingestion.transform.compare first last
 ```
 
-`compare` (`compare.py`) writes `data/silver/compare/<old>__<new>/` — a `report.md`, a
+`compare` (`compare.py`) writes `data/silver/<source_id>/compare/<old>__<new>/` — a `report.md`, a
 `summary.json` and Parquet tables of every changed station, line, edge and trip, plus daily
 service volume over the dates both timetables cover. Both snapshots must be transformed under
 the same contract/boundary first; mixed contract versions are refused.
@@ -197,9 +194,9 @@ snapshot; the static Silver fields above are unaffected either way.
   `<repo_root>/data/bronze/<source_id>/static`, same as the Rust `ckan` downloader
   (`domains/ingestion/extract/ckan/src/config.rs`).
 * `GTFS_S_SILVER_DIR` — where Silver static snapshots are written. Defaults
-  to `<repo_root>/data/silver/static`.
+  to `<repo_root>/data/silver/<source_id>/static`.
 * `GTFS_S_SILVER_GRAPH_DIR` — where Silver graph snapshots are written.
-  Defaults to `<repo_root>/data/silver/graph`.
+  Defaults to `<repo_root>/data/silver/<source_id>/graph`.
 * `GTFS_S_SILVER_DIAGNOSTICS_DIR` — where diagnostics are written. Defaults to `diagnostics`
   beside the static output.
 * `GTFS_S_IDENTITY_ALIASES` — the alias file. Defaults to `identity_aliases.csv` here.
@@ -213,15 +210,18 @@ The nationwide feed is large — `stop_times` ~50M rows, `calendar_dates` ~9.4M,
 * Tables are `scan_parquet` `LazyFrame`s (`pipeline._load_tables`), never read up
   front; each stage reads only the columns it needs and collects with the
   streaming engine. Loading everything eagerly peaks above 7 GB before any work.
-* `subset.py` derives the internal/crossing `stop_times` from the already
-  filtered Zurich `stop_times`, not by rescanning the nationwide table.
-* `graph.py` builds edges one `trip_id` hash bucket at a time
-  (`N_BUCKETS = 32`). A trip's rows all land in one bucket, so consecutive-stop
-  pairing is exact; sorting all ~50M rows at once needs ~7-8 GB.
-* `pipeline.py` drops the Silver artifact frames after writing them, before
-  graph construction.
+* `stop_times` is written, and read back, one trip bucket at a time (`partitions.py`,
+  `N_BUCKETS = 32`). A trip's rows all land in one bucket, so consecutive-stop pairing is exact;
+  sorting all ~50M rows at once needs ~7-8 GB.
+* `service_days` is expanded and written in 16 groups of services (`national.write_service_days`);
+  expanding every service of the country in one frame is killed at 3 GB.
+* The graph folds each bucket into running edge and weight totals (`graph._fold_edges`) instead
+  of keeping one table per bucket, which grew by ~110 MB a bucket and was killed even at 6 GB.
+* The step logs resident and peak memory at each phase (`runlog.memory_note`).
 
-Measured on the 2026-12-10 feed: ~80 s wall and ~2.9 GiB peak RSS under a 3 GB cap. To verify after
+Measured on the 2026-12-10 national feed (49,754,822 `stop_times`, 3,051,851 trips): 3 min 15 s
+wall and **2.69 GB peak RSS**, run under a 6 GB cap. Stage peaks: tables 2.34 GB, `service_days`
+2.61 GB, graph 2.69 GB. To verify after
 changing any of this, run under a hard cap so an overrun kills only the
 process, not your desktop:
 
@@ -245,7 +245,7 @@ other trip late (`holds`).
 `uv run python -m ingestion.transform.cascade_sweep --date 2026-12-09` holds every trip at every
 stop it leaves inside the region between 07:00 and 08:00, once for 3, 5 and 8 minutes, and records
 what that does to other trips. It reads the latest static Silver snapshot and writes `runs.parquet`,
-`stations.parquet` and `summary.json` to `data/silver/cascade/<snapshot>/<date>-<hour>-<name>/`.
+`stations.parquet` and `summary.json` to `data/silver/<source_id>/cascade/<snapshot>/<date>-<hour>-<name>/`.
 
 The rules are in `ingestion/transform/cascade.py`. A late vehicle delays others in three ways:
 
@@ -263,7 +263,7 @@ dispatching are not modelled, so use the results to compare places and trips, no
 `uv run python -m ingestion.transform.cascade_experiments --date 2026-12-09` runs that sweep for
 each hour from 06:00 to 22:00, with delays of 10 to 30 minutes at 07:00 and 11:00 as well. It writes
 `runs.parquet`, `stations.parquet` and `experiments.json` to
-`data/silver/cascade/<snapshot>/<date>-experiments/`: the same holds at different hours, early
+`data/silver/<source_id>/cascade/<snapshot>/<date>-experiments/`: the same holds at different hours, early
 against late along a trip, how the effect grows with the delay, and where delays do the most from
 against where the lateness lands. It takes about seven minutes on three workers.
 

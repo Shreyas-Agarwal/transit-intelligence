@@ -11,9 +11,9 @@ snapshot:
    persist the diagnostics. A failing snapshot stops here: no Silver output is
    written for it, mirroring the Bronze downloader's own "never publish
    something broken" invariant.
-3. Derive the Zurich operational subset (ADR 0011 — `subset.py`) and publish
-   it to `data/silver/static/<version>/`, advancing `latest` (`silver_paths.py`).
-   Publication happens after step 4, so the output carries `suitability.json`.
+3. Build the national Silver tables (`national.py`, `partitions.py`): every stop, route, trip and
+   service, and `stop_times` written a trip bucket at a time. There is no region and no subset
+   (contract 4). Publication happens after step 4, so the output carries `suitability.json`.
 4. Derive the canonical transit graph (`graph.py`) from that *same* version's
    tables and publish it to `data/silver/graph/<version>/`, advancing its own
    `latest` — never from an independently-resolved `latest`, since the
@@ -27,27 +27,33 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import asdict, dataclass
+import shutil
+from dataclasses import dataclass
 from pathlib import Path
 
 import polars as pl
 
+from .contract import typed
 from .diagnostics import build_manifest, write_diagnostics, write_suitability
 from .graph import TransitGraph, build_transit_graph
 from .identity import StationAliases, build_identity_map, load_station_aliases
 from .ids import KeyCollisionError
-from .reliability import REJECT_LIMITS, Check, Severity, mark_relationships
+from .national import SERVICE_DAYS_DIR, build_routes, build_stops, write_service_days
+from .partitions import N_BUCKETS, bucket_path, read_buckets, typed_buckets
+from .reliability import REJECT_LIMITS, Check, Severity, mark_frame, reference_ids
+from .runlog import memory_note
 from .silver_paths import SilverLayout, graph_root
 from .snapshots import Snapshot
-from .subset import ZurichConfig, build_zurich_subset
+from .source import source_id
+from .stations import build_stations
 from .suitability import (
     BROKEN_TRIP_SHARE,
     HUB_COUNT,
     STATION_DEFECT_SHARE,
     UNRESOLVED_EVENT_SHARE,
     UNTIMED_EVENT_SHARE,
+    FactsCollector,
     assess,
-    region_facts,
 )
 from .validate import ROW_COUNT_RANGE, ValidationReport, validate_snapshot
 
@@ -92,40 +98,13 @@ def _write_meta(
     payload = {
         **manifest,
         "snapshot_version": manifest["snapshot_id"],
-        "boundary": asdict(ZurichConfig()),
+        "source_id": source_id(),
+        "stop_times_buckets": N_BUCKETS,
+        "polars_version": pl.__version__,
         "warnings": [str(w) for w in report.warnings],
         **extra,
     }
     (directory / "contract.json").write_text(json.dumps(payload, indent=2, sort_keys=True))
-
-
-def _stage_silver_snapshot(
-    snapshot: Snapshot,
-    artifacts: dict[str, pl.DataFrame],
-    report: ValidationReport,
-    manifest: dict[str, object],
-    quarantine: dict[str, pl.DataFrame],
-) -> Path:
-    """Writes the static output to staging; `_publish` makes it visible."""
-    staging_dir = SilverLayout().staging_dir(snapshot.version)
-    staging_dir.mkdir(parents=True, exist_ok=True)
-
-    for name, df in artifacts.items():
-        df.write_parquet(staging_dir / f"{name}.parquet")
-
-    if quarantine:
-        (staging_dir / "quarantine").mkdir(exist_ok=True)
-        for name, df in quarantine.items():
-            df.write_parquet(staging_dir / "quarantine" / f"{name}.parquet")
-
-    _write_meta(
-        staging_dir,
-        manifest,
-        report,
-        row_counts={name: df.height for name, df in artifacts.items()},
-        quarantined_rows={name: df.height for name, df in quarantine.items()},
-    )
-    return staging_dir
 
 
 def _publish(layout: SilverLayout, staging_dir: Path, version: str) -> Path:
@@ -166,7 +145,8 @@ def _write_graph_snapshot(
 def _config(aliases: StationAliases) -> dict[str, object]:
     """Everything besides the input and the code that can change the output."""
     return {
-        "boundary": asdict(ZurichConfig()),
+        "source_id": source_id(),
+        "stop_times_buckets": N_BUCKETS,
         "reject_limits": {f"{t}.{f}": limit for (t, f), limit in REJECT_LIMITS.items()},
         "row_count_range": ROW_COUNT_RANGE,
         "suitability": {
@@ -180,16 +160,95 @@ def _config(aliases: StationAliases) -> dict[str, object]:
     }
 
 
+@dataclass
+class _Staged:
+    path: Path
+    stops: pl.DataFrame
+    service_days: pl.LazyFrame | None
+    facts: FactsCollector
+    row_counts: dict[str, int]
+
+
+def _stage_national(
+    snapshot: Snapshot, report: ValidationReport, aliases: StationAliases
+) -> _Staged:
+    """Writes the national Silver tables to staging, one at a time so that none but the small
+    ones are held together. `stop_times` goes a trip bucket at a time."""
+    conformed = report.conformed
+    assert conformed is not None
+    tables = conformed.tables
+    staging = SilverLayout().staging_dir(snapshot.version)
+    shutil.rmtree(staging, ignore_errors=True)
+    (staging / "stop_times").mkdir(parents=True)
+    ids = reference_ids(conformed)
+    counts: dict[str, int] = {}
+
+    def write(name: str, df: pl.DataFrame) -> pl.DataFrame:
+        df.write_parquet(staging / f"{name}.parquet")
+        counts[name] = df.height
+        return df
+
+    logger.info("writing the small national tables%s", memory_note())
+    stops = write("stops", mark_frame("stops", build_stops(tables, aliases), ids, conformed))
+    write("stations", build_stations(stops))
+    routes = write("routes", mark_frame("routes", build_routes(tables), ids, conformed))
+    write("identity_map", build_identity_map(stops, routes).with_columns(
+        pl.lit(snapshot.version).alias("snapshot_id")
+    ))  # fmt: skip
+    for name, source in (("agencies", "agency"), ("calendar", "calendar"),
+                         ("frequencies", "frequencies")):  # fmt: skip
+        if source in tables:
+            write(name, typed(source, tables[source]).collect(engine="streaming"))
+    if "calendar_dates" in tables:
+        path = staging / "calendar_dates.parquet"
+        typed("calendar_dates", tables["calendar_dates"]).sink_parquet(path)
+        counts["calendar_dates"] = int(pl.scan_parquet(path).select(pl.len()).collect().item())
+
+    logger.info("writing trips%s", memory_note())
+    trips = mark_frame(
+        "trips", typed("trips", tables["trips"]).collect(engine="streaming"), ids, conformed
+    )
+    trips.write_parquet(staging / "trips.parquet")
+    counts["trips"] = trips.height
+    facts = FactsCollector(stops, conformed.broken_trips)
+    trip_states = trips.select(
+        [c for c in ("sequence_state", "calendar_state") if c in trips.columns]
+    )
+    del trips
+
+    logger.info("writing stop_times in %d buckets%s", N_BUCKETS, memory_note())
+    for bucket, rows in typed_buckets(tables["stop_times"]):
+        rows = mark_frame("stop_times", rows, ids, conformed)
+        facts.add(rows)
+        rows.write_parquet(bucket_path(staging, bucket))
+        counts["stop_times"] = counts.get("stop_times", 0) + rows.height
+        del rows
+    facts.set_trips(trip_states)
+
+    logger.info("writing service_days%s", memory_note())
+    service_day_rows = write_service_days(tables, staging)
+    service_days = None
+    if service_day_rows is not None:
+        counts["service_days"] = service_day_rows
+        service_days = pl.scan_parquet(staging / SERVICE_DAYS_DIR / "part=*.parquet")
+
+    if conformed.quarantine:
+        (staging / "quarantine").mkdir(exist_ok=True)
+        for name, df in conformed.quarantine.items():
+            df.write_parquet(staging / "quarantine" / f"{name}.parquet")
+    return _Staged(staging, stops, service_days, facts, counts)
+
+
 def transform_snapshot(snapshot: Snapshot) -> TransformResult:
     """Transforms one Bronze snapshot into one transformed snapshot."""
     report = validate_snapshot(snapshot.version, _load_tables(snapshot))
     aliases = load_station_aliases(snapshot.version)
     manifest = build_manifest(snapshot, report, _config(aliases))
 
-    subset = None
+    staged: _Staged | None = None
     if report.passed and report.conformed is not None:
         try:
-            subset = build_zurich_subset(report.conformed.tables, aliases=aliases)
+            staged = _stage_national(snapshot, report, aliases)
         except KeyCollisionError as error:
             report.checks.append(
                 Check(
@@ -204,7 +263,7 @@ def transform_snapshot(snapshot: Snapshot) -> TransformResult:
                 )  # fmt: skip
             )
             manifest["outcome"] = "rejected"
-    if subset is None or report.conformed is None:
+    if staged is None or report.conformed is None:
         diagnostics_path = write_diagnostics(snapshot, report, manifest)
         return TransformResult(
             snapshot=snapshot,
@@ -214,34 +273,30 @@ def transform_snapshot(snapshot: Snapshot) -> TransformResult:
             diagnostics_path=diagnostics_path,
         )
 
-    # The subset and graph stages are handed the conformed, *untyped* tables and
-    # type what they need after filtering (see `subset.py`, `graph.py`).
     tables = report.conformed.tables
-    artifacts = mark_relationships(subset.artifacts(), report.conformed)
-    artifacts["identity_map"] = build_identity_map(subset.stops, subset.routes).with_columns(
-        pl.lit(snapshot.version).alias("snapshot_id")
-    )
-    staged = _stage_silver_snapshot(
-        snapshot, artifacts, report, manifest, report.conformed.quarantine
-    )
-    facts = region_facts(artifacts)
-    # Everything the later steps need from the subset, then let the (large)
-    # artifact frames go: they're on disk now, and holding them through graph
-    # construction is what pushes peak memory past the ~3 GB budget.
-    stops = subset.stops
-    service_days = subset.service_days
-    artifact_row_counts = {name: df.height for name, df in artifacts.items()}
-    del subset, artifacts
+    facts = staged.facts.finish(staged.stops)
+    artifact_row_counts = staged.row_counts
 
+    logger.info("building the graph%s", memory_note())
     graph: TransitGraph | None = None
     try:
-        graph = build_transit_graph(tables, stops, service_days)
+        graph = build_transit_graph(
+            tables, staged.stops, staged.service_days, read_buckets(staged.path)
+        )
     except Exception:
         logger.exception("graph construction failed for snapshot %s", snapshot.version)
 
+    logger.info("assessing and publishing%s", memory_note())
     suitability = assess(report.checks, facts, graph)
-    write_suitability(staged, suitability)
-    silver_path = _publish(SilverLayout(), staged, snapshot.version)
+    _write_meta(
+        staged.path,
+        manifest,
+        report,
+        row_counts=artifact_row_counts,
+        quarantined_rows={name: df.height for name, df in report.conformed.quarantine.items()},
+    )
+    write_suitability(staged.path, suitability)
+    silver_path = _publish(SilverLayout(), staged.path, snapshot.version)
 
     graph_path: Path | None = None
     graph_row_counts: dict[str, int] | None = None
