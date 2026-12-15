@@ -152,6 +152,9 @@ suitability.json            what this snapshot is fit for
 * **Analytics** (`analytics.py`): degrees, PageRank, weak/strong components, shortest-path
   validation on deterministic samples (edges are one hop; triangle inequality), and betweenness
   (exact up to 2,000 stations, a deterministic pivot sample above — recorded in `diagnostics`).
+* **Structure check** (`graph.structure_info`): one node per station, one edge per station pair and
+  mode, every edge and transfer ends at a node. A breach raises, so the graph is not published.
+  National counts: [research/national-network.md](../../../docs/research/national-network.md).
 
 ## Running it
 
