@@ -35,6 +35,7 @@ from .identity import StationAliases
 from .ids import with_stable_key
 from .modes import mode_family
 from .service_calendar import build_service_days
+from .source import source_id
 from .stations import assign_stations, build_stations
 from .tables import Tables, as_lazy
 
@@ -166,7 +167,11 @@ class ZurichSubsetBuilder:
         line_cols = [
             c for c in ("agency_id", "route_short_name", "route_type") if c in routes.columns
         ]
-        return with_stable_key(routes, "line_key", "line", line_cols) if line_cols else routes
+        return (
+            with_stable_key(routes, "line_key", "line", line_cols, source_id())
+            if line_cols
+            else routes
+        )
 
     def build_classified_trips(
         self, internal_stop_ids: pl.DataFrame, zurich_trips: pl.DataFrame

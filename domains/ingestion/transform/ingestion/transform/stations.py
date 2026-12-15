@@ -24,6 +24,7 @@ import polars as pl
 from .contract import clean
 from .identity import StationAliases
 from .ids import with_stable_key
+from .source import source_id
 
 _SCOPE_RANK = {"unknown": 0, "outside": 1, "inside": 2}
 _RELATION_RANK = {"external": 0, "boundary": 1, "internal": 2}
@@ -60,8 +61,8 @@ def assign_stations(stops: pl.DataFrame, aliases: StationAliases | None = None) 
             .otherwise(station_id)
         )
     out = out.with_columns(station_id.alias("station_id"))
-    out = with_stable_key(out, "stop_key", "stop", ["stop_id"])
-    return with_stable_key(out, "station_key", "station", ["station_id"])
+    out = with_stable_key(out, "stop_key", "stop", ["stop_id"], source_id())
+    return with_stable_key(out, "station_key", "station", ["station_id"], source_id())
 
 
 def build_stations(stops: pl.DataFrame) -> pl.DataFrame:

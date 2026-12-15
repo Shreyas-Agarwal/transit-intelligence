@@ -47,6 +47,7 @@ from .ids import with_stable_key
 from .modes import mode_family
 from .reliability import broken_trips
 from .service_calendar import weekday_date_counts
+from .source import source_id
 from .stations import assign_stations, build_stations
 from .tables import Tables
 
@@ -281,7 +282,7 @@ def _build_edges_and_weights(
         .drop("runtime_sum", "runtime_n")
         .sort(keys)
     )
-    edges = with_stable_key(edges, "edge_key", "edge", keys)
+    edges = with_stable_key(edges, "edge_key", "edge", keys, source_id())
 
     trip_weights = (
         pl.concat(weight_parts)

@@ -7,6 +7,7 @@ import pytest
 
 from ingestion.transform.graph import NODE_COLUMNS, build_transit_graph
 from ingestion.transform.ids import stable_key
+from ingestion.transform.source import DEFAULT_SOURCE_ID as SRC
 
 
 def _stops(rows: dict[str, tuple[str, float, float, str]]) -> pl.DataFrame:
@@ -142,7 +143,7 @@ def test_node_attributes_come_from_the_station():
         8.540,
     )
     assert row["network_relation"] == "internal"
-    assert row["station_key"] == stable_key("station", "A")
+    assert row["station_key"] == stable_key(SRC, "station", "A")
     assert tuple(nodes.columns) == NODE_COLUMNS
 
 
@@ -197,7 +198,7 @@ def test_edge_key_is_the_documented_stable_key_and_deterministic():
     first = build_transit_graph(_tables(trips, st), stops).edges
     second = build_transit_graph(_tables(trips, st), stops).edges
     assert first["edge_key"].to_list() == second["edge_key"].to_list()
-    assert first["edge_key"][0] == stable_key("edge", "A", "B", "other")
+    assert first["edge_key"][0] == stable_key(SRC, "edge", "A", "B", "other")
 
 
 def test_runtime_and_distance_are_derived_from_times_and_coordinates():

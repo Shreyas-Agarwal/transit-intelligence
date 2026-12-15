@@ -7,6 +7,7 @@ import pytest
 
 from ingestion.transform.identity import build_identity_map, load_station_aliases
 from ingestion.transform.ids import stable_key
+from ingestion.transform.source import DEFAULT_SOURCE_ID as SRC
 
 HEADER = "entity_type,external_scheme,external_id,canonical_id,reason,first_snapshot\n"
 
@@ -41,7 +42,7 @@ def test_ambiguous_aliases_are_refused(tmp_path, rows):
 
 
 def test_identity_map_links_external_ids_to_internal_keys():
-    key = stable_key("station", "1")
+    key = stable_key(SRC, "station", "1")
     stops = pl.DataFrame(
         {
             "station_id_basis": ["didok", "didok"],

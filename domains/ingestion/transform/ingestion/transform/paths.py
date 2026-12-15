@@ -7,9 +7,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from .source import source_id
+
 
 def bronze_root() -> Path:
-    """`<repo_root>/data/bronze/static` by default, overridable with
+    """`<repo_root>/data/bronze/<source_id>/static` by default, overridable with
     `GTFS_S_RAW_DIR` — the same env var and default the Rust `ckan` downloader
     uses (`domains/ingestion/extract/ckan/src/config.rs`), so both halves of
     the pipeline agree on where snapshots live without duplicating the default.
@@ -18,7 +20,7 @@ def bronze_root() -> Path:
     if raw_dir:
         return Path(raw_dir)
     repo_root = Path(__file__).resolve().parents[5]
-    return repo_root / "data" / "bronze" / "static"
+    return repo_root / "data" / "bronze" / source_id() / "static"
 
 
 def is_snapshot_dir(path: Path) -> bool:

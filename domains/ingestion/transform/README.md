@@ -9,7 +9,7 @@ tabular query planner, just per-snapshot dataframe checks and Parquet writes.
 One transformation pipeline (`transform_snapshot`, in `pipeline.py`), run
 against whichever snapshots an execution mode supplies (`snapshots.py`):
 
-* **`latest`** (default) — the single Bronze snapshot `data/bronze/static/latest`
+* **`latest`** (default) — the single Bronze snapshot `data/bronze/<source_id>/static/latest`
   points at. Normal operation.
 * **`replay`** — every retained Bronze snapshot, oldest first. Historical
   reconstruction / static-evolution analysis.
@@ -194,7 +194,7 @@ snapshot; the static Silver fields above are unaffected either way.
 ## Configuration
 
 * `GTFS_S_RAW_DIR` — where Bronze snapshots are read from. Defaults to
-  `<repo_root>/data/bronze/static`, same as the Rust `ckan` downloader
+  `<repo_root>/data/bronze/<source_id>/static`, same as the Rust `ckan` downloader
   (`domains/ingestion/extract/ckan/src/config.rs`).
 * `GTFS_S_SILVER_DIR` — where Silver static snapshots are written. Defaults
   to `<repo_root>/data/silver/static`.
