@@ -7,7 +7,7 @@ import pytest
 
 from ingestion.transform.ids import KeyCollisionError
 from ingestion.transform.partitions import typed_buckets
-from ingestion.transform.patterns import PatternBuilder
+from ingestion.transform.patterns import PatternBuilder, station_layer
 from ingestion.transform.pipeline import transform_snapshot
 from ingestion.transform.snapshots import Snapshot
 from ingestion.transform.source import DEFAULT_SOURCE_ID as SRC
@@ -148,3 +148,64 @@ def test_verification_notices_a_changed_time(
     ).write_parquet(target)
 
     assert not verify(result.silver_path).passed
+
+
+def test_platforms_of_one_station_make_one_station_pattern():
+    # Platforms A1 and A2 are one station; so are C1 and C2. The two trips differ only in platform.
+    events: list[tuple[str, str, int, str | None, str | None]] = [
+        ("T1", "A1", 1, None, None),
+        ("T1", "B", 2, None, None),
+        ("T1", "C1", 3, None, None),
+        ("T2", "A2", 1, None, None),
+        ("T2", "B", 2, None, None),
+        ("T2", "C2", 3, None, None),
+        ("T3", "A1", 1, None, None),
+        ("T3", "D", 2, None, None),
+    ]
+    builder = PatternBuilder(SRC)
+    trip_times = builder.add_bucket(_typed(_rows(events)))
+    patterns, pattern_stops = builder.tables()
+    stops = pl.DataFrame(
+        {
+            "stop_id": ["A1", "A2", "B", "C1", "C2"],  # D is not in the feed's stops
+            "station_id": ["A", "A", "B", "C", "C"],
+        }
+    )
+
+    out, station_patterns, station_stops = station_layer(patterns, pattern_stops, stops, SRC)
+
+    assert patterns.height == 3 and station_patterns.height == 2
+    key_of = {
+        r["trip_id"]: out.filter(pl.col("pattern_key") == r["pattern_key"])["station_pattern_key"][
+            0
+        ]
+        for r in trip_times.iter_rows(named=True)
+    }
+    assert key_of["T1"] == key_of["T2"] != key_of["T3"]
+    shared = station_patterns.filter(pl.col("station_pattern_key") == key_of["T1"]).row(
+        0, named=True
+    )
+    assert (shared["n_stops"], shared["n_patterns"], shared["n_trips"]) == (3, 2, 2)
+    listed = station_stops.filter(pl.col("station_pattern_key") == key_of["T1"]).sort("position")
+    assert listed["station_id"].to_list() == ["A", "B", "C"]
+    # A stop the feed does not describe is its own station.
+    lone = station_stops.filter(pl.col("station_pattern_key") == key_of["T3"]).sort("position")
+    assert lone["station_id"].to_list() == ["A", "D"]
+
+
+def test_the_station_layer_is_checked_with_the_rest(
+    bronze_root, silver_root, graph_root, good_tables, monkeypatch
+):
+    monkeypatch.setenv("GTFS_S_SILVER_DIR", str(silver_root))
+    monkeypatch.setenv("GTFS_S_SILVER_GRAPH_DIR", str(graph_root))
+    path = write_snapshot(bronze_root, "gtfs_fp2026_20260805", good_tables)
+    result = transform_snapshot(Snapshot("gtfs_fp2026_20260805", path))
+    assert result.silver_path is not None and result.artifact_row_counts is not None
+    assert result.artifact_row_counts["station_patterns"] <= result.artifact_row_counts["patterns"]
+    assert verify(result.silver_path).mismatched_station_patterns == 0
+
+    target = result.silver_path / "station_pattern_stops.parquet"
+    frame = pl.read_parquet(target)
+    frame.with_columns(pl.lit("WRONG").alias("station_id")).write_parquet(target)
+
+    assert verify(result.silver_path).mismatched_station_patterns > 0

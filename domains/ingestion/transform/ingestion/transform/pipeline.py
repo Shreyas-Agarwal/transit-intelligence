@@ -40,7 +40,7 @@ from .identity import StationAliases, build_identity_map, load_station_aliases
 from .ids import KeyCollisionError
 from .national import SERVICE_DAYS_DIR, build_routes, build_stops, write_service_days
 from .partitions import N_BUCKETS, bucket_path, read_buckets, typed_buckets
-from .patterns import PatternBuilder
+from .patterns import PatternBuilder, station_layer
 from .reliability import REJECT_LIMITS, Check, Severity, mark_frame, reference_ids
 from .runlog import memory_note
 from .silver_paths import SilverLayout, graph_root
@@ -233,14 +233,20 @@ def _stage_national(
     facts.set_trips(trip_states)
     logger.info("writing patterns%s", memory_note())
     patterns, pattern_stops = builder.tables()
+    patterns, station_patterns, station_pattern_stops = station_layer(
+        patterns, pattern_stops, stops, source_id()
+    )
     write("patterns", patterns)
     write("pattern_stops", pattern_stops)
+    write("station_patterns", station_patterns)
+    write("station_pattern_stops", station_pattern_stops)
     summary = {
         "patterns": patterns.height,
+        "station_patterns": station_patterns.height,
         "trips_with_pattern": builder.trips,
         "trips_without_pattern": builder.trips_without_pattern,
     }
-    del patterns, pattern_stops
+    del patterns, pattern_stops, station_patterns, station_pattern_stops
 
     logger.info("writing service_days%s", memory_note())
     service_day_rows = write_service_days(tables, staging)

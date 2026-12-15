@@ -29,10 +29,11 @@ class PatternCheck:
     trips: int
     events: int
     mismatched_trips: int
+    mismatched_station_patterns: int = 0
 
     @property
     def passed(self) -> bool:
-        return self.mismatched_trips == 0
+        return self.mismatched_trips == 0 and self.mismatched_station_patterns == 0
 
 
 def _events(frame: pl.DataFrame) -> pl.DataFrame:
@@ -61,6 +62,33 @@ def _rebuilt(trip_times: pl.DataFrame, stops_of: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def _station_mismatches(silver: Path) -> int:
+    """Patterns whose station list is not their platforms' stations, position by position."""
+    stops = pl.read_parquet(silver / "stops.parquet").select("stop_id", "station_id")
+    expected = (
+        pl.read_parquet(silver / "pattern_stops.parquet")
+        .join(stops, on="stop_id", how="left")
+        .select(
+            "pattern_key",
+            "position",
+            pl.coalesce("station_id", "stop_id").alias("station_id"),
+        )
+    )
+    got = pl.read_parquet(silver / "patterns.parquet").select("pattern_key", "station_pattern_key")
+    got = got.join(
+        pl.read_parquet(silver / "station_pattern_stops.parquet"),
+        on="station_pattern_key",
+        how="left",
+    ).select("pattern_key", "position", "station_id")
+    differing = pl.concat(
+        [
+            expected.join(got, on=["pattern_key", "position", "station_id"], how="anti"),
+            got.join(expected, on=["pattern_key", "position", "station_id"], how="anti"),
+        ]
+    )
+    return differing["pattern_key"].n_unique()
+
+
 def verify(silver: Path) -> PatternCheck:
     """Compares every bucket under `silver` (a static Silver snapshot directory)."""
     pattern_stops = pl.read_parquet(silver / "pattern_stops.parquet")
@@ -85,7 +113,7 @@ def verify(silver: Path) -> PatternCheck:
             )
             bad += differing["trip_id"].n_unique()
             logger.error("bucket %s: %d trips differ", stop_times.name, bad)
-    return PatternCheck(trips, events, bad)
+    return PatternCheck(trips, events, bad, _station_mismatches(silver))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -100,11 +128,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     result = verify(layout.final_dir(version))
     logger.info(
-        "%s: %d trips, %d events rebuilt, %d trips differ",
+        "%s: %d trips, %d events rebuilt, %d trips differ, %d station patterns differ",
         version,
         result.trips,
         result.events,
         result.mismatched_trips,
+        result.mismatched_station_patterns,
     )
     return 0 if result.passed else 1
 

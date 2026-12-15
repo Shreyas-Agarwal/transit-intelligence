@@ -6,6 +6,11 @@ beside `stop_times`:
 
 * `patterns`: `(pattern_key, n_stops, n_trips)`, one row per pattern.
 * `pattern_stops`: `(pattern_key, position, stop_id)`, `position` counted from 0.
+* `station_patterns` and `station_pattern_stops`: the same patterns one level up. Each pattern
+  points at a `station_pattern_key`, the list of stations at the same positions. Platforms stay
+  the canonical grain (a delay cascade needs the platform a train holds, and the real-time feed
+  names platforms); the station level is for questions about the network, where platform 3 or 5
+  makes no difference.
 * `trip_times/bucket=NN.parquet`: one row per trip, `(trip_id, pattern_key, arrival_secs,
   departure_secs)`, the two time columns being lists aligned to the pattern's positions. Buckets
   are those of `stop_times`, so a trip's times and its events are in the same bucket number.
@@ -16,6 +21,10 @@ lookup, and give a simulation a path through platforms.
 
 Only trips `partitions.ordered_trips` accepts get a pattern; a trip with a hole in its stop order
 gets none and is counted, as it gets no edges.
+
+A station pattern has as many positions as its platform pattern, so `trip_times` fits both, and a
+move between two platforms of one station shows as that station twice in a row. A stop the feed does
+not describe is its own station, as in `stations.assign_stations`.
 
 `pattern_key` is `stable_key(source_id, "pattern", stop_ids joined by NUL)`. It is the same for
 the same stop list within one snapshot. It is **not** an identity across snapshots: platform ids
@@ -134,3 +143,61 @@ class PatternBuilder:
             .select("pattern_key", "position", "stop_id")
         )
         return patterns, stops
+
+
+def station_layer(
+    patterns: pl.DataFrame, pattern_stops: pl.DataFrame, stops: pl.DataFrame, source_id: str
+) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
+    """`(patterns, station_patterns, station_pattern_stops)`: `patterns` gains
+    `station_pattern_key`, and the station-level tables are derived from the platform ones.
+
+    `station_pattern_key = stable_key(source_id, "station_pattern", station ids joined by NUL)`."""
+    station_of = stops.select("stop_id", "station_id")
+    stationed = (
+        pattern_stops.join(station_of, on="stop_id", how="left")
+        .with_columns(pl.coalesce("station_id", "stop_id").alias("station_id"))
+        .sort("pattern_key", "position")
+    )
+    lists = (
+        stationed.group_by("pattern_key", maintain_order=True)
+        .agg(pl.col("station_id"))
+        .with_columns(pl.col("station_id").list.join(SEPARATOR).alias("_stations"))
+    )
+    digests: dict[int, bytes] = {}
+    keyed: list[tuple[str, int]] = []
+    for joined in lists["_stations"].unique().to_list():
+        key = stable_key(source_id, "station_pattern", joined)
+        digest = hashlib.blake2b(joined.encode(), digest_size=16).digest()
+        if digests.setdefault(key, digest) != digest:
+            raise KeyCollisionError(f"station pattern: two different lists both hash to {key}")
+        keyed.append((joined, key))
+    keys = pl.DataFrame(
+        keyed, schema={"_stations": pl.String, "station_pattern_key": pl.Int64}, orient="row"
+    )
+    lists = lists.join(keys, on="_stations", how="left")
+
+    out = patterns.join(
+        lists.select("pattern_key", "station_pattern_key"), on="pattern_key", how="left"
+    )
+    unique = lists.unique("station_pattern_key").sort("station_pattern_key")
+    counts = out.group_by("station_pattern_key").agg(
+        pl.len().cast(pl.UInt32).alias("n_patterns"), pl.col("n_trips").sum().alias("n_trips")
+    )
+    station_patterns = (
+        unique.select(
+            "station_pattern_key",
+            pl.col("station_id").list.len().cast(pl.Int32).alias("n_stops"),
+        )
+        .join(counts, on="station_pattern_key", how="left")
+        .sort("station_pattern_key")
+    )
+    station_stops = (
+        unique.select(
+            "station_pattern_key",
+            pl.int_ranges(pl.col("station_id").list.len(), dtype=pl.Int32).alias("position"),
+            "station_id",
+        )
+        .explode("position", "station_id", empty_as_null=False)
+        .select("station_pattern_key", "position", "station_id")
+    )
+    return out, station_patterns, station_stops
