@@ -40,6 +40,7 @@ from .identity import StationAliases, build_identity_map, load_station_aliases
 from .ids import KeyCollisionError
 from .national import SERVICE_DAYS_DIR, build_routes, build_stops, write_service_days
 from .partitions import N_BUCKETS, bucket_path, read_buckets, typed_buckets
+from .patterns import PatternBuilder, station_layer
 from .reliability import REJECT_LIMITS, Check, Severity, mark_frame, reference_ids
 from .runlog import memory_note
 from .silver_paths import SilverLayout, graph_root
@@ -163,6 +164,7 @@ def _config(aliases: StationAliases) -> dict[str, object]:
 @dataclass
 class _Staged:
     path: Path
+    patterns: dict[str, int]
     stops: pl.DataFrame
     service_days: pl.LazyFrame | None
     facts: FactsCollector
@@ -217,13 +219,34 @@ def _stage_national(
     del trips
 
     logger.info("writing stop_times in %d buckets%s", N_BUCKETS, memory_note())
+    builder = PatternBuilder(source_id())
+    (staging / "trip_times").mkdir()
     for bucket, rows in typed_buckets(tables["stop_times"]):
         rows = mark_frame("stop_times", rows, ids, conformed)
         facts.add(rows)
         rows.write_parquet(bucket_path(staging, bucket))
+        trip_times = builder.add_bucket(rows)
+        trip_times.write_parquet(staging / "trip_times" / f"bucket={bucket:02d}.parquet")
+        counts["trip_times"] = counts.get("trip_times", 0) + trip_times.height
         counts["stop_times"] = counts.get("stop_times", 0) + rows.height
         del rows
     facts.set_trips(trip_states)
+    logger.info("writing patterns%s", memory_note())
+    patterns, pattern_stops = builder.tables()
+    patterns, station_patterns, station_pattern_stops = station_layer(
+        patterns, pattern_stops, stops, source_id()
+    )
+    write("patterns", patterns)
+    write("pattern_stops", pattern_stops)
+    write("station_patterns", station_patterns)
+    write("station_pattern_stops", station_pattern_stops)
+    summary = {
+        "patterns": patterns.height,
+        "station_patterns": station_patterns.height,
+        "trips_with_pattern": builder.trips,
+        "trips_without_pattern": builder.trips_without_pattern,
+    }
+    del patterns, pattern_stops, station_patterns, station_pattern_stops
 
     logger.info("writing service_days%s", memory_note())
     service_day_rows = write_service_days(tables, staging)
@@ -236,7 +259,7 @@ def _stage_national(
         (staging / "quarantine").mkdir(exist_ok=True)
         for name, df in conformed.quarantine.items():
             df.write_parquet(staging / "quarantine" / f"{name}.parquet")
-    return _Staged(staging, stops, service_days, facts, counts)
+    return _Staged(staging, summary, stops, service_days, facts, counts)
 
 
 def transform_snapshot(snapshot: Snapshot) -> TransformResult:
@@ -293,6 +316,7 @@ def transform_snapshot(snapshot: Snapshot) -> TransformResult:
         manifest,
         report,
         row_counts=artifact_row_counts,
+        patterns=staged.patterns,
         quarantined_rows={name: df.height for name, df in report.conformed.quarantine.items()},
     )
     write_suitability(staged.path, suitability)

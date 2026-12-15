@@ -97,6 +97,7 @@ The graph is not published when network construction is `unsuitable`.
 stops  stations  trips  routes (+mode, line_key)  identity_map  service_days
 calendar* calendar_dates* agencies* frequencies*
 stop_times/bucket=00.parquet … bucket=31.parquet
+patterns  pattern_stops  station_patterns  station_pattern_stops  trip_times/bucket=00.parquet … bucket=31.parquet
 contract.json   suitability.json   quarantine/*
 ```
 
@@ -105,6 +106,16 @@ contract.json   suitability.json   quarantine/*
 `*_state` columns and stored in 32 trip buckets: a trip's rows are in one file, readers read the files and never
 recompute the bucket. `service_days` is `(service_id, date)` for every date a service runs
 (`calendar` + `calendar_dates` exceptions expanded, `service_calendar.py`).
+
+**Journey patterns** ([ADR 0022](../../../docs/architecture/adr/0022-journey-patterns.md), `patterns.py`):
+`patterns` (one row per ordered list of platforms), `pattern_stops` (pattern, position, `stop_id`),
+`station_patterns` / `station_pattern_stops` (the same lists as stations, linked by `station_pattern_key`)
+and `trip_times` (a trip's pattern and its arrival and departure seconds as lists aligned to it). A trip with
+a hole in its stop order gets none and is counted in `contract.json`. Check that nothing is lost:
+
+```bash
+uv run python -m ingestion.transform.verify_patterns [version]   # rebuilds every trip from patterns
+```
 
 ### The transit network (`data/silver/<source_id>/graph/<version>/`)
 
