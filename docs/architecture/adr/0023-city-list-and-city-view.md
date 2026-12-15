@@ -26,9 +26,32 @@ API and the timetable comparer read the same thing.
 ### 1. A list of cities, in version control
 
 `domains/ingestion/transform/cities.toml`, read with `tomllib`: `id`, `name`, `country`, `source`
-and a `boundary`. The boundary is `type = "bbox"` (WGS84 degrees). A polygon is a Sprint 08 change;
-until then any other type is refused with its name, not read as a box. A city's `source` must be the
-source the run reads. Zürich keeps the box the site has used since `v1.0.0`.
+and a `boundary`, which is one of:
+
+| Type | Meaning |
+| --- | --- |
+| `bbox` | A latitude/longitude box (WGS84) |
+| `geojson` | The area of a GeoJSON Feature under `boundaries/`: a municipality polygon from swisstopo's swissBOUNDARIES3D |
+| `union` | Inside any of its parts |
+
+Any other type is refused with its name. A city's `source` must be the source the run reads.
+
+A city is a municipality, because that is what "the city" means to a reader; a box takes in
+the neighbouring towns. Of the 843 stations inside the box that Zürich used at `v1.0.0`, 367 have no
+"Zürich" in their name (Kloten, Dübendorf, Zollikon). A name is no better as a test: it misses
+those and matches `Hinwil, Zürichstrasse`.
+
+| City | Boundary |
+| --- | --- |
+| `zurich` | The municipality of Zürich, plus a box around the airport, which lies in Kloten |
+| `zurich-v1` | The box of `v1.0.0`, kept so the view can be compared with that release |
+| `bern`, `lausanne`, `geneve`, `interlaken` | The municipality |
+
+**New data input.** swisstopo's swissBOUNDARIES3D is open use with the source named. The polygons are
+fetched once with `tools/fetch_boundaries.py` (standard library only) and committed under
+`boundaries/`, so a run never needs the network and a boundary change is a reviewed diff. A point
+is tested with a ray cast, with no geometry library. The airport box is a stand-in until the ZVV
+airport fare zone, which the canton publishes, replaces it.
 
 ### 2. A city is a view over a snapshot, not a copy
 
@@ -65,9 +88,11 @@ another contract version is ignored and rebuilt.
 ## Consequences
 
 * Adding a city is a `cities.toml` entry. No Silver is rebuilt.
-* Zürich: 4 s and 1.0 GB peak, so a city view does not need the national run's budget.
+* Each city takes 2 to 3 s and 1.0 GB peak at most, so a city view does not need the national run's budget.
 * Weights are national, so on a boundary hop they include trips that never enter the city.
-* An inside test by box includes neighbouring municipalities, as it did before.
+* A municipality is the whole municipality: the parts of it with no stop are inside the boundary and
+  cost nothing, and a stop just over the border is a boundary station, not an inside one.
+* A cached view records its boundary (the polygon's hash included) and is rebuilt when it changes.
 * `region.py` stays until the export and the delay sweeps take a city (Objective 5).
 
 ## Alternatives considered

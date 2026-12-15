@@ -193,3 +193,10 @@ def test_a_city_of_another_source_is_refused(snapshot):
 def test_a_missing_snapshot_is_reported(snapshot):
     with pytest.raises(CityViewError, match="no snapshot"):
         build_city_view(CITY, "gtfs_fp2026_19990101")
+
+
+def test_a_view_built_for_another_boundary_is_rebuilt(snapshot):
+    city_view(CITY)
+    wider = City("testville", "Testville", "CH", SRC, BoundingBox(46.9, 47.5, 7.9, 8.5))
+    assert read_city_view(wider, VERSION) is None
+    assert city_view(wider).nodes.filter(pl.col("relation") == "inside").height == 4

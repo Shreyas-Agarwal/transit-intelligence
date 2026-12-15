@@ -3,14 +3,39 @@
 # A city is a view over national Silver, not a copy of it. The boundary decides which
 # stations are inside; the stations its trips continue to are its boundary stations.
 #
-# boundary.type is "bbox" (WGS84 degrees). A GeoJSON polygon is planned for Sprint 08 and is
-# rejected for now rather than read as something it is not.
-#
-# Zürich is the box the site has used since v1.0.0, so its view can be compared with that release.
+# boundary.type is one of:
+#   bbox     a box in WGS84 degrees: min_lat, max_lat, min_lon, max_lon
+#   geojson  `file`, a GeoJSON Feature under boundaries/ (swisstopo municipality polygons,
+#            fetched with tools/fetch_boundaries.py)
+#   union    `part`, a list of any of these; a position is inside if it is inside one part
 
 [[city]]
 id = "zurich"
 name = "Zürich"
+country = "CH"
+source = "ch-opentransportdata"
+
+# The municipality of Zürich, and the airport. The airport lies in Kloten, so it is a box around
+# the terminals, the station and the apron until the ZVV airport fare zone replaces it.
+[city.boundary]
+type = "union"
+
+[[city.boundary.part]]
+type = "geojson"
+file = "municipality-261.geojson"
+
+[[city.boundary.part]]
+type = "bbox"
+min_lat = 47.440
+max_lat = 47.460
+min_lon = 8.558
+max_lon = 8.576
+
+# The box the site has used since v1.0.0, around the City of Zürich and its inner agglomeration.
+# Kept so the view can be compared with that release.
+[[city]]
+id = "zurich-v1"
+name = "Zürich (v1.0.0 box)"
 country = "CH"
 source = "ch-opentransportdata"
 
@@ -20,3 +45,43 @@ min_lat = 47.32
 max_lat = 47.46
 min_lon = 8.44
 max_lon = 8.63
+
+[[city]]
+id = "bern"
+name = "Bern"
+country = "CH"
+source = "ch-opentransportdata"
+
+[city.boundary]
+type = "geojson"
+file = "municipality-351.geojson"
+
+[[city]]
+id = "lausanne"
+name = "Lausanne"
+country = "CH"
+source = "ch-opentransportdata"
+
+[city.boundary]
+type = "geojson"
+file = "municipality-5586.geojson"
+
+[[city]]
+id = "geneve"
+name = "Genève"
+country = "CH"
+source = "ch-opentransportdata"
+
+[city.boundary]
+type = "geojson"
+file = "municipality-6621.geojson"
+
+[[city]]
+id = "interlaken"
+name = "Interlaken"
+country = "CH"
+source = "ch-opentransportdata"
+
+[city.boundary]
+type = "geojson"
+file = "municipality-581.geojson"

@@ -353,7 +353,7 @@ def write_city_view(view: CityView) -> Path:
             "id": view.city.id,
             "name": view.city.name,
             "country": view.city.country,
-            "boundary": {"type": "bbox", **vars(view.city.boundary)},
+            "boundary": view.city.boundary.describe(),
         },
         "row_counts": {name: frame.height for name, frame in view.frames().items()},
         "diagnostics": view.diagnostics,
@@ -374,6 +374,8 @@ def read_city_view(city: City, version: str) -> CityView | None:
     meta = json.loads(meta_file.read_text())
     if meta["contract_version"] != CONTRACT_VERSION:
         return None
+    if meta["city"]["boundary"] != city.boundary.describe():
+        return None  # the boundary changed since this view was built
     frames = {name: pl.read_parquet(directory / f"{name}.parquet") for name in FRAMES}
     return CityView(
         city=city,

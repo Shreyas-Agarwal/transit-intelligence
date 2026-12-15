@@ -157,10 +157,12 @@ suitability.json            what this snapshot is fit for
 
 ### Cities (`data/silver/<source_id>/city/<city>/<version>/`)
 
-`cities.toml` lists the cities. `python -m ingestion.transform.city_view zurich [--version V]
+`cities.toml` lists the cities, each with a boundary: a box, a swisstopo municipality polygon
+from `boundaries/` (fetched with `tools/fetch_boundaries.py`), or a union of those.
+`python -m ingestion.transform.city_view zurich [--version V]
 [--rebuild]` cuts one out of the latest national snapshot: its stations (inside and boundary),
 edges, weights, transfers, hubs, trips per weekday, `node_metrics` with exact betweenness, busiest
-corridors, and suitability judged on its own trips. About 4 s and 1 GB for Zürich.
+corridors, and suitability judged on its own trips. Under 4 s and 1 GB for a city.
 
 ## Running it
 
