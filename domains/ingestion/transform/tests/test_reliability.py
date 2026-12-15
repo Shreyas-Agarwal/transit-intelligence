@@ -134,13 +134,13 @@ def test_unknown_columns_keep_their_values_and_reserved_names_are_set_aside():
 
 
 def test_unresolved_references_are_marked_on_silver_rows(
-    bronze_root, silver_root, graph_root, good_tables, monkeypatch
+    bronze_root, silver_root, graph_root, small_tables, monkeypatch
 ):
     monkeypatch.setenv("GTFS_S_SILVER_DIR", str(silver_root))
     monkeypatch.setenv("GTFS_S_SILVER_GRAPH_DIR", str(graph_root))
-    trips = good_tables["trips"].clone()
+    trips = small_tables["trips"].clone()
     trips[0, "route_id"] = "GHOST"
-    path = write_snapshot(bronze_root, "v1", {**good_tables, "trips": trips})
+    path = write_snapshot(bronze_root, "v1", {**small_tables, "trips": trips})
 
     result = transform_snapshot(Snapshot("v1", path))
 
@@ -155,15 +155,15 @@ def test_unresolved_references_are_marked_on_silver_rows(
 
 
 def test_a_rejected_snapshot_still_persists_diagnostics_and_versions(
-    bronze_root, silver_root, graph_root, good_tables, monkeypatch
+    bronze_root, silver_root, graph_root, small_tables, monkeypatch
 ):
     monkeypatch.setenv("GTFS_S_SILVER_DIR", str(silver_root))
     monkeypatch.setenv("GTFS_S_SILVER_GRAPH_DIR", str(graph_root))
-    trips = good_tables["trips"].clone()
+    trips = small_tables["trips"].clone()
     trips[1, "trip_id"] = trips[0, "trip_id"]
     feed_info = pl.DataFrame({"feed_version": ["20260805"]})
     path = write_snapshot(
-        bronze_root, "v1", {**good_tables, "trips": trips, "feed_info": feed_info}
+        bronze_root, "v1", {**small_tables, "trips": trips, "feed_info": feed_info}
     )
 
     result = transform_snapshot(Snapshot("v1", path))

@@ -86,19 +86,19 @@ def test_a_station_is_defective_when_enough_of_its_events_are_in_broken_trips():
 
 
 def test_a_network_unsuitable_snapshot_publishes_silver_but_no_graph(
-    bronze_root, silver_root, graph_root, good_tables, monkeypatch
+    bronze_root, silver_root, graph_root, small_tables, monkeypatch
 ):
     monkeypatch.setenv("GTFS_S_SILVER_DIR", str(silver_root))
     monkeypatch.setenv("GTFS_S_SILVER_GRAPH_DIR", str(graph_root))
     # S1 is outside the region but on T0, a regional trip: unlocated, it stays a node.
-    stops = good_tables["stops"].with_columns(
+    stops = small_tables["stops"].with_columns(
         pl.when(pl.col("stop_id") == "S1")
         .then(None)
         .otherwise(pl.col("stop_lat"))
         .alias("stop_lat")
     )
     monkeypatch.setattr("ingestion.transform.suitability.HUB_COUNT", 1_000_000)
-    path = write_snapshot(bronze_root, "v1", {**good_tables, "stops": stops})
+    path = write_snapshot(bronze_root, "v1", {**small_tables, "stops": stops})
 
     result = transform_snapshot(Snapshot("v1", path))
 

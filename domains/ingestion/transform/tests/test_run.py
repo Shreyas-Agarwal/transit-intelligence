@@ -8,10 +8,10 @@ from .conftest import write_snapshot
 
 
 def test_run_latest_processes_only_the_latest_snapshot(
-    bronze_root, silver_root, graph_root, good_tables, monkeypatch
+    bronze_root, silver_root, graph_root, small_tables, monkeypatch
 ):
-    write_snapshot(bronze_root, "gtfs_fp2026_20260729", good_tables)
-    write_snapshot(bronze_root, "gtfs_fp2026_20260805", good_tables)
+    write_snapshot(bronze_root, "gtfs_fp2026_20260729", small_tables)
+    write_snapshot(bronze_root, "gtfs_fp2026_20260805", small_tables)
     (bronze_root / "latest").symlink_to("gtfs_fp2026_20260805")
     monkeypatch.setenv("GTFS_S_RAW_DIR", str(bronze_root))
     monkeypatch.setenv("GTFS_S_SILVER_DIR", str(silver_root))
@@ -28,10 +28,10 @@ def test_run_latest_processes_only_the_latest_snapshot(
 
 
 def test_run_replay_processes_every_snapshot_independently(
-    bronze_root, silver_root, graph_root, good_tables, monkeypatch
+    bronze_root, silver_root, graph_root, small_tables, monkeypatch
 ):
-    write_snapshot(bronze_root, "gtfs_fp2026_20260729", good_tables)
-    bad_tables = dict(good_tables)
+    write_snapshot(bronze_root, "gtfs_fp2026_20260729", small_tables)
+    bad_tables = dict(small_tables)
     bad_trips = bad_tables["trips"].clone()
     bad_trips[1, "trip_id"] = bad_trips[0, "trip_id"]
     bad_tables["trips"] = bad_trips

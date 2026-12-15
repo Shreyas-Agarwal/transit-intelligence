@@ -109,11 +109,11 @@ def test_two_stop_lists_with_one_key_are_refused(monkeypatch):
 
 
 def test_silver_patterns_rebuild_every_trip_exactly(
-    bronze_root, silver_root, graph_root, good_tables, monkeypatch
+    bronze_root, silver_root, graph_root, small_tables, monkeypatch
 ):
     monkeypatch.setenv("GTFS_S_SILVER_DIR", str(silver_root))
     monkeypatch.setenv("GTFS_S_SILVER_GRAPH_DIR", str(graph_root))
-    path = write_snapshot(bronze_root, "gtfs_fp2026_20260805", good_tables)
+    path = write_snapshot(bronze_root, "gtfs_fp2026_20260805", small_tables)
 
     result = transform_snapshot(Snapshot("gtfs_fp2026_20260805", path))
 
@@ -129,14 +129,16 @@ def test_silver_patterns_rebuild_every_trip_exactly(
 
 
 def test_verification_notices_a_changed_time(
-    bronze_root, silver_root, graph_root, good_tables, monkeypatch
+    bronze_root, silver_root, graph_root, small_tables, monkeypatch
 ):
     monkeypatch.setenv("GTFS_S_SILVER_DIR", str(silver_root))
     monkeypatch.setenv("GTFS_S_SILVER_GRAPH_DIR", str(graph_root))
-    timed = good_tables["stop_times"].with_columns(
+    timed = small_tables["stop_times"].with_columns(
         arrival_time=pl.lit("08:00:00"), departure_time=pl.lit("08:01:00")
     )
-    path = write_snapshot(bronze_root, "gtfs_fp2026_20260805", {**good_tables, "stop_times": timed})
+    path = write_snapshot(
+        bronze_root, "gtfs_fp2026_20260805", {**small_tables, "stop_times": timed}
+    )
     result = transform_snapshot(Snapshot("gtfs_fp2026_20260805", path))
     assert result.silver_path is not None
     assert verify(result.silver_path).passed
@@ -194,11 +196,11 @@ def test_platforms_of_one_station_make_one_station_pattern():
 
 
 def test_the_station_layer_is_checked_with_the_rest(
-    bronze_root, silver_root, graph_root, good_tables, monkeypatch
+    bronze_root, silver_root, graph_root, small_tables, monkeypatch
 ):
     monkeypatch.setenv("GTFS_S_SILVER_DIR", str(silver_root))
     monkeypatch.setenv("GTFS_S_SILVER_GRAPH_DIR", str(graph_root))
-    path = write_snapshot(bronze_root, "gtfs_fp2026_20260805", good_tables)
+    path = write_snapshot(bronze_root, "gtfs_fp2026_20260805", small_tables)
     result = transform_snapshot(Snapshot("gtfs_fp2026_20260805", path))
     assert result.silver_path is not None and result.artifact_row_counts is not None
     assert result.artifact_row_counts["station_patterns"] <= result.artifact_row_counts["patterns"]
