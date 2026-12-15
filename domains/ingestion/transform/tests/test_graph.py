@@ -5,7 +5,7 @@ import datetime as dt
 import polars as pl
 import pytest
 
-from ingestion.transform.graph import NODE_COLUMNS, build_transit_graph
+from ingestion.transform.graph import NODE_COLUMNS, build_transit_graph, structure_info
 from ingestion.transform.ids import stable_key
 from ingestion.transform.source import DEFAULT_SOURCE_ID as SRC
 
@@ -384,3 +384,21 @@ def test_a_repeated_identical_row_is_deduplicated_not_broken():
     assert _pairs(graph.edges) == {("A", "B")}
     assert graph.diagnostics["duplicate_stop_time_rows"] == 1
     assert graph.diagnostics["broken_sequence_trips"] == 0
+
+
+def test_the_network_has_one_node_per_station_and_one_edge_per_pair_and_mode():
+    stops, trips, st = _simple(["A", "B", "C"], ["internal"] * 3)
+    graph = build_transit_graph(_tables(trips, st), stops)
+    assert graph.diagnostics["self_loop_edges"] == 0
+    assert graph.diagnostics["stations_without_links"] == 0
+
+
+def test_structure_check_rejects_a_duplicated_edge_and_a_dangling_one():
+    stops, trips, st = _simple(["A", "B", "C"], ["internal"] * 3)
+    graph = build_transit_graph(_tables(trips, st), stops)
+    with pytest.raises(ValueError, match="more than one edge"):
+        structure_info(graph.nodes, pl.concat([graph.edges, graph.edges]), graph.transfer_edges)
+    with pytest.raises(ValueError, match="not a node"):
+        structure_info(graph.nodes.head(1), graph.edges, graph.transfer_edges)
+    with pytest.raises(ValueError, match="more than one node"):
+        structure_info(pl.concat([graph.nodes, graph.nodes]), graph.edges, graph.transfer_edges)

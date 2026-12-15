@@ -417,6 +417,38 @@ def _transfer_edges(
     )
 
 
+def structure_info(
+    nodes: pl.DataFrame, edges: pl.DataFrame, transfers: pl.DataFrame
+) -> dict[str, int]:
+    """Check what the network promises: one node per station, one edge per station
+    pair and mode, and every edge and transfer ends at a node. A breach is a bug in
+    the build, so it raises rather than being counted. Returns counts for the
+    diagnostics."""
+    ids = nodes["station_id"]
+    if ids.n_unique() != nodes.height:
+        raise ValueError("graph has more than one node for a station")
+    if edges.select("source_station_id", "target_station_id", "mode").n_unique() != edges.height:
+        raise ValueError("graph has more than one edge for a station pair and mode")
+    if edges["edge_key"].n_unique() != edges.height:
+        raise ValueError("graph edge keys are not unique")
+    for frame, name in ((edges, "edge"), (transfers, "transfer")):
+        ends = pl.concat([frame["source_station_id"], frame["target_station_id"]])
+        if not ends.is_in(ids.implode()).all():
+            raise ValueError(f"a {name} ends at a station that is not a node")
+    linked = pl.concat(
+        [
+            edges["source_station_id"],
+            edges["target_station_id"],
+            transfers["source_station_id"],
+            transfers["target_station_id"],
+        ]
+    ).unique()
+    return {
+        "self_loop_edges": int((edges["source_station_id"] == edges["target_station_id"]).sum()),
+        "stations_without_links": int(ids.is_in(linked.implode()).not_().sum()),
+    }
+
+
 def build_transit_graph(
     tables: Tables,
     stops: pl.DataFrame,
@@ -524,6 +556,7 @@ def build_transit_graph(
     diagnostics |= info
     logger.info("analytics done%s", memory_note())
     diagnostics["nodes"] = nodes.height
+    diagnostics |= structure_info(nodes, edges, transfer_edges)
     return TransitGraph(
         nodes=nodes,
         edges=edges,
