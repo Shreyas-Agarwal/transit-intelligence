@@ -9,17 +9,22 @@ use ti_common::config::{env_or, env_parsed_or, load_dotenv, require_env};
 
 use crate::domain::VersionId;
 
+/// The publisher this downloader fetches from. Part of every Bronze path and of
+/// every derived key downstream (contract 4), so a second feed never collides
+/// with this one.
+pub const SOURCE_ID: &str = "ch-opentransportdata";
+
 pub struct CkanConfig {
     pub ckan_api_url: String,
     pub dataset_id: String,
     pub credentials: TokenCredentials,
-    /// `<repo_root>/data/bronze/static` — where snapshots are extracted to.
+    /// `<repo_root>/data/bronze/<source_id>/static` — where snapshots are extracted to.
     /// Overridable via `GTFS_S_RAW_DIR` (tests point it at a temp directory).
     /// The default is computed from `CARGO_MANIFEST_DIR` rather than the
     /// process's current working directory, specifically so it resolves to the
     /// same place regardless of where `ckan` is invoked from (`cargo run` from
     /// the repo root vs. from `domains/ingestion` vs. a packaged binary run
-    /// from anywhere) — a relative `./data/bronze/static` default would silently
+    /// from anywhere) — a relative `./data/bronze/<source_id>/static` default would silently
     /// land in the wrong place depending on the caller's cwd.
     pub raw_dir: PathBuf,
     /// Versions older than this are ignored during discovery, as if upstream
@@ -141,7 +146,7 @@ fn default_raw_dir() -> PathBuf {
         .ancestors()
         .nth(4)
         .expect("CARGO_MANIFEST_DIR is domains/ingestion/extract/ckan under the repo root");
-    repo_root.join("data/bronze/static")
+    repo_root.join("data/bronze").join(SOURCE_ID).join("static")
 }
 
 fn parse_cutoff_version(raw: &str) -> Result<Option<VersionId>, ti_common::ConfigError> {
@@ -201,12 +206,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_raw_dir_resolves_to_repo_root_data_bronze_static() {
+    fn default_raw_dir_resolves_to_repo_root_data_bronze_source_static() {
         // CARGO_MANIFEST_DIR is domains/ingestion/extract/ckan; the repo root
         // is the directory containing `domains/`. This must hold regardless
         // of the test runner's own working directory.
         let dir = default_raw_dir();
-        assert!(dir.ends_with("data/bronze/static"), "{}", dir.display());
+        assert!(
+            dir.ends_with("data/bronze/ch-opentransportdata/static"),
+            "{}",
+            dir.display()
+        );
         assert!(
             dir.to_string_lossy().contains("transit-intelligence"),
             "expected the repo root, got {}",

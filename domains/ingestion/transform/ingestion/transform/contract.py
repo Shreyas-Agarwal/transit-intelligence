@@ -29,9 +29,9 @@ import polars as pl
 
 from .tables import Tables, as_lazy
 
-CONTRACT_VERSION = "3"
+CONTRACT_VERSION = "4"
 # Bump whenever the same input can produce different output.
-TRANSFORM_VERSION = "3.1.0"
+TRANSFORM_VERSION = "4.0.0"
 
 
 class Kind(StrEnum):

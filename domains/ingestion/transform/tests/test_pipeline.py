@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import polars as pl
 
 import ingestion.transform.pipeline as pipeline_module
@@ -23,9 +25,38 @@ def test_valid_snapshot_writes_silver_artifacts(
     assert result.silver_path == silver_root / "gtfs_fp2026_20260805"
     assert result.artifact_row_counts is not None
 
-    for expected in ("stops", "trip_ids", "trips", "routes", "stop_times"):
+    for expected in ("stops", "stations", "trips", "routes", "stop_times"):
         assert expected in result.artifact_row_counts
+    for expected in ("stops", "stations", "trips", "routes"):
         assert (result.silver_path / f"{expected}.parquet").exists()
+
+    # `stop_times` is written in trip buckets and holds every row once.
+    buckets = sorted((result.silver_path / "stop_times").glob("bucket=*.parquet"))
+    assert buckets
+    rows = pl.concat([pl.read_parquet(p) for p in buckets])
+    assert (
+        rows.height == result.artifact_row_counts["stop_times"] == good_tables["stop_times"].height
+    )
+    # A trip's rows share one bucket.
+    where = pl.concat(
+        [
+            pl.read_parquet(p).select("trip_id").with_columns(pl.lit(p.name).alias("file"))
+            for p in buckets
+        ]
+    )
+    assert (
+        where.group_by("trip_id")
+        .agg(pl.col("file").n_unique())
+        .filter(pl.col("file") > 1)
+        .is_empty()
+    )
+
+    # Silver is national: no region leaks into it.
+    stops = pl.read_parquet(result.silver_path / "stops.parquet")
+    assert stops.height == good_tables["stops"].height
+    assert "geographic_scope" not in stops.columns and "network_relation" not in stops.columns
+    meta = json.loads((result.silver_path / "contract.json").read_text())
+    assert meta["source_id"] == "ch-opentransportdata" and "boundary" not in meta
 
     # Optional tables weren't in the Bronze snapshot -> not in the artifacts.
     assert "calendar" not in result.artifact_row_counts
@@ -89,10 +120,7 @@ def test_valid_snapshot_writes_graph_artifacts_for_the_same_version(
     assert (graph_root / "latest").resolve() == graph_root / "gtfs_fp2026_20260805"
 
     nodes = pl.read_parquet(graph_path / "nodes.parquet")
-    isolated_outsiders = nodes.filter(
-        (pl.col("geographic_scope") != "inside") & (pl.col("network_relation") == "external")
-    )
-    assert isolated_outsiders.is_empty()
+    assert "geographic_scope" not in nodes.columns
     for artifact in ("edge_weights", "transfer_edges", "node_metrics", "busiest_corridors"):
         assert (graph_path / f"{artifact}.parquet").exists()
     assert (graph_path / "contract.json").exists()

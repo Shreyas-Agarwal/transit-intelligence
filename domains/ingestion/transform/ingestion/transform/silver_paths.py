@@ -16,16 +16,18 @@ import os
 import shutil
 from pathlib import Path
 
+from .source import source_id
+
 
 def silver_root() -> Path:
-    """`<repo_root>/data/silver/static` by default, overridable with
+    """`<repo_root>/data/silver/<source_id>/static` by default, overridable with
     `GTFS_S_SILVER_DIR` — analogous to Bronze's `GTFS_S_RAW_DIR`.
     """
     silver_dir = os.environ.get("GTFS_S_SILVER_DIR")
     if silver_dir:
         return Path(silver_dir)
     repo_root = Path(__file__).resolve().parents[5]
-    return repo_root / "data" / "silver" / "static"
+    return repo_root / "data" / "silver" / source_id() / "static"
 
 
 def graph_root() -> Path:
@@ -38,7 +40,7 @@ def graph_root() -> Path:
     if graph_dir:
         return Path(graph_dir)
     repo_root = Path(__file__).resolve().parents[5]
-    return repo_root / "data" / "silver" / "graph"
+    return repo_root / "data" / "silver" / source_id() / "graph"
 
 
 def compare_root() -> Path:
@@ -48,7 +50,7 @@ def compare_root() -> Path:
     if compare_dir:
         return Path(compare_dir)
     repo_root = Path(__file__).resolve().parents[5]
-    return repo_root / "data" / "silver" / "compare"
+    return repo_root / "data" / "silver" / source_id() / "compare"
 
 
 def cascade_root() -> Path:
@@ -58,7 +60,7 @@ def cascade_root() -> Path:
     if cascade_dir:
         return Path(cascade_dir)
     repo_root = Path(__file__).resolve().parents[5]
-    return repo_root / "data" / "silver" / "cascade"
+    return repo_root / "data" / "silver" / source_id() / "cascade"
 
 
 class SilverLayout:

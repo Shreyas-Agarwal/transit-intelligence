@@ -21,6 +21,7 @@ import polars as pl
 from .cascade import Assumptions
 from .cascade_experiments import DEEP_HOURS, MIN_CASES, REFERENCE_S
 from .cascade_sweep import Peak, load_calls
+from .region import inside
 
 # The hours the page offers a profile of places for.
 PLACE_HOURS = (7, 11, 17, 20)
@@ -67,7 +68,7 @@ def _tables(peak: Peak, stations: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFr
         pl.col("station_name").alias("name"),
         pl.col("station_lon").alias("lon"),
         pl.col("station_lat").alias("lat"),
-        (pl.col("geographic_scope") == "inside").fill_null(False).alias("inside"),
+        inside("station_lat", "station_lon").alias("inside"),
         "station_id",
     )
     return calls, trips, named

@@ -11,7 +11,7 @@ from ingestion.transform.analytics import articulation_points
 from ingestion.transform.pipeline import transform_snapshot
 from ingestion.transform.reliability import Check
 from ingestion.transform.snapshots import Snapshot
-from ingestion.transform.suitability import RegionFacts, assess, region_facts
+from ingestion.transform.suitability import FactsCollector, NetworkFacts, assess
 
 from .conftest import write_snapshot
 
@@ -39,7 +39,7 @@ class _Graph:
 
 def test_a_defective_bridge_blocks_simulation_but_not_the_network(monkeypatch):
     monkeypatch.setattr("ingestion.transform.suitability.HUB_COUNT", 1)
-    facts = RegionFacts(defective_stations=frozenset({"M"}))
+    facts = NetworkFacts(defective_stations=frozenset({"M"}))
     status = _status(assess([], facts, _Graph()))  # pyright: ignore[reportArgumentType]
     assert status["cascading_failure_simulation"] == "unsuitable"
     assert status["network_construction"] == "suitable"
@@ -47,7 +47,7 @@ def test_a_defective_bridge_blocks_simulation_but_not_the_network(monkeypatch):
 
 def test_a_defective_hub_blocks_everything_built_on_the_network(monkeypatch):
     monkeypatch.setattr("ingestion.transform.suitability.HUB_COUNT", 1)
-    facts = RegionFacts(defective_stations=frozenset({"H"}))
+    facts = NetworkFacts(defective_stations=frozenset({"H"}))
     status = _status(assess([], facts, _Graph()))  # pyright: ignore[reportArgumentType]
     assert status == {
         "network_construction": "unsuitable",
@@ -59,31 +59,28 @@ def test_a_defective_hub_blocks_everything_built_on_the_network(monkeypatch):
 
 
 def test_missing_times_block_reliability_analysis_only():
-    status = _status(assess([], RegionFacts(untimed_event_share=0.02), _Graph()))  # pyright: ignore[reportArgumentType]
+    status = _status(assess([], NetworkFacts(untimed_event_share=0.02), _Graph()))  # pyright: ignore[reportArgumentType]
     assert status["reliability_analysis"] == "unsuitable"
     assert status["network_construction"] == "suitable"
 
 
 def test_a_tolerated_defect_degrades_only_the_uses_it_is_relevant_to():
     check = Check("transfers", "from_stop_id", "unresolved", "marked", 1, 100)
-    status = _status(assess([check], RegionFacts(), _Graph()))  # pyright: ignore[reportArgumentType]
+    status = _status(assess([check], NetworkFacts(), _Graph()))  # pyright: ignore[reportArgumentType]
     assert status["journey_planning"] == status["cascading_failure_simulation"] == "degraded"
     assert status["network_construction"] == status["reliability_analysis"] == "suitable"
 
 
 def test_a_station_is_defective_when_enough_of_its_events_are_in_broken_trips():
-    artifacts = {
-        "trips": pl.DataFrame({"trip_id": ["T1", "T2"], "sequence_state": ["broken", "ok"]}),
-        "stop_times": pl.DataFrame({"trip_id": ["T1", "T2"], "stop_id": ["a", "b"]}),
-        "stops": pl.DataFrame(
-            {
-                "stop_id": ["a", "b"],
-                "station_id": ["A", "B"],
-                "location_state": ["ok", "ok"],
-            }
-        ),
-    }
-    facts = region_facts(artifacts)
+    stops = pl.DataFrame(
+        {"stop_id": ["a", "b"], "station_id": ["A", "B"], "location_state": ["ok", "ok"]}
+    )
+    collector = FactsCollector(stops, pl.DataFrame({"trip_id": ["T1"]}))
+    # Two buckets, as `stop_times` arrives: the share is settled over all of them.
+    collector.add(pl.DataFrame({"trip_id": ["T1"], "stop_id": ["a"]}))
+    collector.add(pl.DataFrame({"trip_id": ["T2"], "stop_id": ["b"]}))
+    collector.set_trips(pl.DataFrame({"sequence_state": ["broken", "ok"]}))
+    facts = collector.finish(stops)
     assert facts.defective_stations == {"A"}
     assert facts.broken_trip_share == 0.5
 

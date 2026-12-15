@@ -36,7 +36,7 @@ Two stages, two tools, run separately:
 
 1. **Extract** (`domains/ingestion/extract/ckan`, Rust) — detects new upstream versions, downloads
    and archive-validates each one, converts every CSV member to Parquet, and publishes it to
-   `data/bronze/static/<version>/` with a `latest` symlink. See
+   `data/bronze/<source_id>/static/<version>/` with a `latest` symlink. See
    [the design doc](../design/gtfs-static-auto-downloader.md) for the full state machine.
 2. **Transform** (`domains/ingestion/transform`, Python + Polars) — validates a Bronze snapshot's
    Parquet tables (required columns, row-count sanity, referential integrity),
@@ -46,7 +46,7 @@ Two stages, two tools, run separately:
    to `data/silver/graph/<version>/`, with its own separate `latest` symlink.
 
 ```text
-data/bronze/static/
+data/bronze/<source_id>/static/
   20260729/
     stops.parquet
     trips.parquet
@@ -94,8 +94,8 @@ safe to re-run on a schedule or by hand — idempotent, self-healing after a cra
 On success, check:
 
 ```bash
-readlink data/bronze/static/latest
-cat data/bronze/static/.manifest.json
+readlink data/bronze/<source_id>/static/latest
+cat data/bronze/<source_id>/static/.manifest.json
 ```
 
 ---
@@ -108,7 +108,7 @@ annotated list lives in `.env.example`. The ones you're most likely to touch day
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `GTFS_S_CUTOFF_VERSION` | `20260101` | Ignore upstream versions older than this (`YYYYMMDD`), as if never published. Empty string disables the cutoff entirely. |
-| `GTFS_S_RAW_DIR` | `<repo_root>/data/bronze/static` | Where snapshots are written. Override to point at a different disk/location (e.g. for a test run). |
+| `GTFS_S_RAW_DIR` | `<repo_root>/data/bronze/<source_id>/static` | Where snapshots are written. Override to point at a different disk/location (e.g. for a test run). |
 | `GTFS_S_CKAN_API_URL` | `https://api.opentransportdata.swiss/ckan-api` | CKAN Action API base URL. |
 | `GTFS_S_DOWNLOAD_REQUEST_TIMEOUT_SECS` | `1800` | Per-download timeout — archives are hundreds of MB. |
 
@@ -128,7 +128,7 @@ runs (not just this one invocation), update `GTFS_S_CUTOFF_VERSION` in `.env` in
 Two things worth knowing about how the cutoff interacts with what's already on disk:
 
 * The cutoff only affects **discovery** — it never deletes or retroactively rejects a snapshot
-  that's already installed under `data/bronze/static/`.
+  that's already installed under `data/bronze/<source_id>/static/`.
 * Raising the cutoff after some older snapshots are already installed doesn't remove them; it just
   stops the downloader from reaching further back on future runs. If you want a clean slate at the
   new cutoff, remove the old snapshot directories (and rebuild `.manifest.json`, which regenerates
@@ -187,10 +187,10 @@ handled) and the Python API equivalent (`from ingestion import transform; transf
 * **`latest` symlink and `.manifest.json` disagree** — the downloader asserts this on every run
   and refuses to guess which side is right (design doc §12); it's a bug, not a state to work
   around by hand. File an issue rather than manually repointing the symlink.
-* **A version keeps failing** — check `data/bronze/static/.manifest.json` for its recorded status;
+* **A version keeps failing** — check `data/bronze/<source_id>/static/.manifest.json` for its recorded status;
   a `failed` version never gets a directory of its own (design doc §4), so it's always safe to
   just re-run the downloader once the underlying issue (usually a transient network error) clears.
-* **Stale lock file** (`data/bronze/static/.updater.lock`) after a crash — self-heals on the next
+* **Stale lock file** (`data/bronze/<source_id>/static/.updater.lock`) after a crash — self-heals on the next
   run (design doc §11); no manual cleanup needed.
 
 ---

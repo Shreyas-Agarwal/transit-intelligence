@@ -76,7 +76,7 @@ def test_pipeline_builds_the_network_from_real_data(silver_env):
     stops = pl.read_parquet(result.silver_path / "stops.parquet")  # pyright: ignore[reportOptionalOperand]
 
     # Platforms collapsed into far fewer stations.
-    assert nodes.height < stops.filter(pl.col("network_relation") != "external").height
+    assert nodes.height < stops.height
     assert nodes["station_key"].n_unique() == nodes.height
     assert edges["edge_key"].n_unique() == edges.height
     assert set(edges["mode"]) <= {"rail", "tram", "bus", "metro", "ferry", "cable", "funicular"}
@@ -97,7 +97,7 @@ def test_pipeline_builds_the_network_from_real_data(silver_env):
     assert geometry["length_m"].to_list() == pytest.approx(edges["distance_m"].to_list())
 
     meta = json.loads((graph / "contract.json").read_text())
-    assert meta["contract_version"] == "3"
+    assert meta["contract_version"] == "4"
     assert meta["snapshot_version"] == "gtfs_fp2026_20261210"
 
 

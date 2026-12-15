@@ -36,6 +36,7 @@ from .cascade import (
     most_at_once,
 )
 from .geometry import haversine_m
+from .region import inside as in_zurich
 from .silver_paths import cascade_root, silver_root
 
 log = logging.getLogger(__name__)
@@ -97,12 +98,36 @@ def load_calls(
     the whole day."""
 
     def scan(name: str) -> pl.LazyFrame:
-        return pl.scan_parquet(silver / f"{name}.parquet")
+        if name == "stop_times":
+            return pl.scan_parquet(silver / "stop_times" / "bucket=*.parquet")
+        if name == "service_days":
+            return pl.scan_parquet(silver / "service_days" / "part=*.parquet")
+        frame = pl.scan_parquet(silver / f"{name}.parquet")
+        if name == "stops":
+            # The region is applied here, on read; Silver has none (see `region.py`).
+            frame = frame.with_columns(
+                pl.when(in_zurich("stop_lat", "stop_lon"))
+                .then(pl.lit("inside"))
+                .otherwise(pl.lit("outside"))
+                .alias("geographic_scope")
+            )
+        return frame
 
     services = scan("service_days").filter(pl.col("date") == date).select("service_id")
+    region_trips = (
+        scan("stop_times")
+        .join(
+            scan("stops").filter(pl.col("geographic_scope") == "inside").select("stop_id"),
+            on="stop_id",
+            how="semi",
+        )
+        .select("trip_id")
+        .unique()
+    )
     trips = (
         scan("trips")
         .join(services, on="service_id", how="semi")
+        .join(region_trips, on="trip_id", how="semi")
         .join(scan("routes"), on="route_id")
         .select("trip_id", "block_id", "trip_headsign", "mode", "line_key", "route_short_name")
     )
@@ -409,8 +434,15 @@ def main(argv: list[str] | None = None) -> int:
     log.info("%d calls, holding at %d of them", len(peak.timetable), len(peak.holdable))
     runs, stations = sweep(peak, delays, args.workers)
 
-    names = pl.read_parquet(silver / "stations.parquet").select(
-        "station_id", "station_name", "station_lat", "station_lon", "geographic_scope"
+    names = (
+        pl.read_parquet(silver / "stations.parquet")
+        .select("station_id", "station_name", "station_lat", "station_lon")
+        .with_columns(
+            pl.when(in_zurich("station_lat", "station_lon"))
+            .then(pl.lit("inside"))
+            .otherwise(pl.lit("outside"))
+            .alias("geographic_scope")
+        )
     )
     out = cascade_root() / silver.resolve().name / f"{args.date}-{args.hour:02d}-{args.name}"
     out.mkdir(parents=True, exist_ok=True)

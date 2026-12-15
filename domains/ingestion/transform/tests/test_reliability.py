@@ -173,7 +173,7 @@ def test_a_rejected_snapshot_still_persists_diagnostics_and_versions(
     assert manifest["outcome"] == "rejected"
     assert manifest["snapshot_id"] == "v1"
     assert manifest["source_feed_version"] == "20260805"
-    assert manifest["contract_version"] == "3"
+    assert manifest["contract_version"] == "4"
     assert manifest["transform_version"] and len(manifest["input_sha256"]) == 64
     checks = pl.read_parquet(result.diagnostics_path / "checks.parquet")
     assert "fatal" in checks["severity"].to_list()

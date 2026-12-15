@@ -3,6 +3,7 @@ from __future__ import annotations
 import polars as pl
 
 from ingestion.transform.ids import stable_key
+from ingestion.transform.source import DEFAULT_SOURCE_ID as SRC
 from ingestion.transform.stations import assign_stations, build_stations
 
 STOPS = pl.DataFrame(
@@ -34,8 +35,8 @@ def test_stop_without_didok_or_parent_is_its_own_station():
 
 def test_station_keys_are_the_documented_stable_keys():
     out = assign_stations(STOPS).filter(pl.col("stop_id") == "8503000:0:1")
-    assert out["station_key"][0] == stable_key("station", "8503000")
-    assert out["stop_key"][0] == stable_key("stop", "8503000:0:1")
+    assert out["station_key"][0] == stable_key(SRC, "station", "8503000")
+    assert out["stop_key"][0] == stable_key(SRC, "stop", "8503000:0:1")
 
 
 def test_station_takes_name_and_position_from_its_parent_and_counts_platforms():
@@ -73,7 +74,7 @@ def test_an_alias_keeps_the_identity_a_renumbered_station_had():
     out = assign_stations(STOPS, {("didok", "8503001"): "8500000"})
     row = out.filter(pl.col("stop_id") == "8503001").row(0, named=True)
     assert (row["station_id"], row["source_station_id"]) == ("8500000", "8503001")
-    assert row["station_key"] == stable_key("station", "8500000")
+    assert row["station_key"] == stable_key(SRC, "station", "8500000")
 
 
 def test_assign_stations_is_idempotent():

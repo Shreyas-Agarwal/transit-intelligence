@@ -40,6 +40,16 @@ def build_service_days(
     calendar_dates: pl.LazyFrame | None,
     service_ids: pl.DataFrame | None = None,
 ) -> pl.DataFrame | None:
+    """`service_days_plan`, collected."""
+    plan = service_days_plan(calendar, calendar_dates, service_ids)
+    return None if plan is None else plan.collect(engine="streaming")
+
+
+def service_days_plan(
+    calendar: pl.LazyFrame | None,
+    calendar_dates: pl.LazyFrame | None,
+    service_ids: pl.DataFrame | None = None,
+) -> pl.LazyFrame | None:
     """`(service_id, date)` for every date a service runs. Restrict to
     `service_ids` (a one-column frame) to avoid expanding services the caller
     doesn't use. `None` when the feed has no calendar information at all (or
@@ -73,10 +83,12 @@ def build_service_days(
         else:
             days = added
     assert days is not None
-    return days.unique().sort("service_id", "date").collect(engine="streaming")
+    return days.unique().sort("service_id", "date")
 
 
-def weekday_date_counts(service_days: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
+def weekday_date_counts(
+    service_days: pl.DataFrame | pl.LazyFrame,
+) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Inputs to "average trips on a Monday" style weights.
 
     Returns `(per_service, per_weekday)`:
@@ -85,7 +97,7 @@ def weekday_date_counts(service_days: pl.DataFrame) -> tuple[pl.DataFrame, pl.Da
     * `per_weekday`: `(dow, n_total)` — how many distinct dates of each weekday
       have any service at all (the denominator).
     `dow` is ISO: Monday = 1 .. Sunday = 7."""
-    dated = service_days.with_columns(pl.col("date").dt.weekday().cast(pl.Int8).alias("dow"))
+    dated = service_days.lazy().with_columns(pl.col("date").dt.weekday().cast(pl.Int8).alias("dow"))
     per_service = dated.group_by("service_id", "dow").agg(pl.len().cast(pl.UInt32).alias("n_dates"))
     per_weekday = (
         dated.select("date", "dow")
@@ -93,4 +105,5 @@ def weekday_date_counts(service_days: pl.DataFrame) -> tuple[pl.DataFrame, pl.Da
         .group_by("dow")
         .agg(pl.len().cast(pl.UInt32).alias("n_total"))
     )
-    return per_service, per_weekday
+    per_service_df, per_weekday_df = pl.collect_all([per_service, per_weekday], engine="streaming")
+    return per_service_df, per_weekday_df

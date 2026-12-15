@@ -2,15 +2,13 @@
 
 The model, at **station** grain (platforms rolled up via `stations.py`):
 
-* **Nodes** — one per station that is inside the region (`geographic_scope`) or
-  that a regional trip calls at (`network_relation` other than `external`).
+* **Nodes** — one per station that at least one trip calls at. The graph is national: there is
+  no region, and a city is a view of it.
 * **Edges** — one directed edge per `(source_station, target_station, mode)`,
   derived from consecutive `stop_sequence` pairs of every trip in the feed.
   Trip order is authoritative; nothing is inferred from geometry. A hop whose
   two ends are the same station (a platform change within one station) is not
-  an edge. A hop with an `external` end is dropped, which keeps `external`
-  stations out of the graph even though edges come from the full nationwide
-  `stop_times`.
+  an edge.
 * **Edge weights** — `edge_weights`: average trips per day for each
   `(edge, weekday, time band)` over the feed's service calendar
   (`service_calendar.py`), plus `implied_average_headway_min`
@@ -22,10 +20,9 @@ The model, at **station** grain (platforms rolled up via `stations.py`):
   from the feed's `transfers` table, with their minimum transfer time.
 * **Analytics** — `node_metrics` and `busiest_corridors` (`analytics.py`).
 
-Memory: trips are processed in `N_BUCKETS` hash buckets of `trip_id` (a trip's
-rows all land in one bucket, so consecutive-stop pairing is exact). Sorting the
-whole ~50M-row nationwide `stop_times` at once needs ~7-8 GB; per bucket the
-peak stays inside ~3 GB, at the cost of re-scanning the Parquet once per bucket.
+Memory: trips are processed one `stop_times` bucket at a time (`partitions.py`; a trip's rows
+all land in one bucket, so consecutive-stop pairing is exact). Sorting the whole ~50M-row
+`stop_times` at once needs ~7-8 GB; per bucket the peak stays inside ~3 GB.
 
 Tolerance: a trip whose stop order can't be trusted (an unusable
 `stop_sequence`, or one sequence number naming two different stops) contributes
@@ -36,6 +33,8 @@ these are counted in `TransitGraph.diagnostics` rather than failing the run.
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import polars as pl
@@ -45,15 +44,18 @@ from .contract import typed
 from .geometry import build_edge_geometry, haversine_m
 from .ids import with_stable_key
 from .modes import mode_family
+from .partitions import typed_buckets
 from .reliability import broken_trips
+from .runlog import memory_note
 from .service_calendar import weekday_date_counts
+from .source import source_id
 from .stations import assign_stations, build_stations
 from .tables import Tables
 
-N_BUCKETS = 32
-
 # (name, first hour inclusive, last hour exclusive) of the *source* departure,
 # on the 24h clock — service-day hours >= 24 wrap into `night`.
+logger = logging.getLogger(__name__)
+
 BANDS: tuple[tuple[str, int, int], ...] = (
     ("night", 0, 6),
     ("am_peak", 6, 9),
@@ -69,8 +71,6 @@ NODE_COLUMNS = (
     "station_name",
     "station_lat",
     "station_lon",
-    "geographic_scope",
-    "network_relation",
     "station_id_basis",
     "n_stops",
 )
@@ -113,20 +113,9 @@ def _ensure(lf: pl.LazyFrame, columns: dict[str, pl.DataType]) -> pl.LazyFrame:
     return lf.with_columns(missing) if missing else lf
 
 
-def _scan_bucket(
-    lf: pl.LazyFrame, bucket: int, columns: list[str | pl.Expr] | None = None
-) -> pl.DataFrame:
-    out = lf.filter(pl.col("trip_id").hash() % N_BUCKETS == bucket)
-    if columns:
-        out = out.select(columns)
-    return out.collect(engine="streaming")
-
-
-def _typed_stop_times(raw_rows: pl.DataFrame) -> pl.DataFrame:
-    """Types one bucket's raw rows and guarantees the columns the graph reads.
-    An unusable `stop_sequence` stays as a null row, so the caller can see which
-    trips have a hole in their stop order."""
-    rows = typed("stop_times", raw_rows.lazy()).collect()
+def _edge_columns(rows: pl.DataFrame) -> pl.DataFrame:
+    """The columns the graph reads, always present. An unusable `stop_sequence` stays as a null
+    row, so the caller can see which trips have a hole in their stop order."""
     missing = [
         pl.lit(None, dtype=pl.Int32).alias(c)
         for c in ("arrival_secs", "departure_secs")
@@ -138,6 +127,43 @@ def _typed_stop_times(raw_rows: pl.DataFrame) -> pl.DataFrame:
         pl.col("stop_sequence").cast(pl.Int32),
         "arrival_secs",
         "departure_secs",
+    )
+
+
+def _empty_edge_totals() -> pl.DataFrame:
+    return pl.DataFrame(
+        schema={
+            "source_station_id": pl.String,
+            "target_station_id": pl.String,
+            "mode": pl.String,
+            "trip_count": pl.UInt32,
+            "routes": pl.List(pl.String),
+            "lines": pl.List(pl.Int64),
+            "runtime_sum": pl.Int64,
+            "runtime_n": pl.UInt32,
+        }
+    )
+
+
+def _fold_edges(total: pl.DataFrame | None, part: pl.DataFrame, keys: list[str]) -> pl.DataFrame:
+    """Adds one bucket's edge counts to the running totals. Folding as each bucket is read keeps
+    one row per edge, rather than one per edge and bucket, which for the country is several
+    gigabytes. A trip is in one bucket only, so trip counts add exactly; routes and lines are
+    unions."""
+    both = part if total is None else pl.concat([total, part])
+    return both.group_by(keys).agg(
+        pl.col("trip_count").sum(),
+        pl.col("routes").explode().unique(),
+        pl.col("lines").explode().unique(),
+        pl.col("runtime_sum").sum(),
+        pl.col("runtime_n").sum(),
+    )
+
+
+def _bucket_trips(trips: pl.LazyFrame, rows: pl.DataFrame) -> pl.DataFrame:
+    """The trips of one bucket, without holding the whole trips table."""
+    return trips.join(rows.lazy().select("trip_id").unique(), on="trip_id", how="semi").collect(
+        engine="streaming"
     )
 
 
@@ -157,17 +183,16 @@ def _build_edges_and_weights(
     tables: dict[str, pl.LazyFrame],
     stop_station: pl.DataFrame,
     diagnostics: dict[str, int],
+    buckets: Iterable[pl.DataFrame],
+    served_stops: set[str],
+    per_service: pl.DataFrame | None,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """`(edges, trip_weights)`: edges at `(source, target, mode)` grain with
-    feed-wide counts, and per-`(edge, service_id, band)` trip counts that
-    `_edge_weights` turns into trips-per-day once the calendar is known."""
-    # Raw (untyped) stop_times: each bucket is filtered first and only then
-    # typed — parsing times for all ~50M rows up front costs >3 GB.
-    stop_times_raw = tables["stop_times"]
-    wanted = ("trip_id", "stop_id", "stop_sequence", "arrival_time", "departure_time",
-              "arrival_secs", "departure_secs")  # fmt: skip
-    present = set(stop_times_raw.collect_schema().names())
-    stop_times_raw = stop_times_raw.select([c for c in wanted if c in present])
+    """`(edges, weighted)`: edges at `(source, target, mode)` grain with feed-wide counts, and
+    `(edge_key, dow, band, weighted)` where `weighted` is the sum over services of trips times
+    the dates that service runs on that weekday (`per_service`, from `weekday_date_counts`).
+
+    The service is folded in bucket by bucket: keeping a row per edge, service and band for the
+    whole country needs far more than 3 GB, and `_edge_weights` only needs the sums."""
     trips = _ensure(tables["trips"], {"route_id": pl.String(), "service_id": pl.String()}).select(
         "trip_id", "route_id", "service_id"
     )
@@ -190,12 +215,14 @@ def _build_edges_and_weights(
     src_map = stop_station.rename({"station_id": "source_station_id"})
     tgt_map = stop_station.rename({"stop_id": "target_stop_id", "station_id": "target_station_id"})
 
-    edge_parts: list[pl.DataFrame] = []
-    weight_parts: list[pl.DataFrame] = []
+    edge_total: pl.DataFrame | None = None
+    weight_total: pl.DataFrame | None = None
     keys = ["source_station_id", "target_station_id", "mode"]
 
-    for bucket in range(N_BUCKETS):
-        rows = _typed_stop_times(_scan_bucket(stop_times_raw, bucket))
+    for number, rows in enumerate(buckets):
+        logger.info("graph bucket %d%s", number, memory_note())
+        served_stops.update(rows["stop_id"].drop_nulls().unique().to_list())
+        rows = _edge_columns(rows)
         broken = broken_trips(rows)
         diagnostics["broken_sequence_trips"] += broken.height
         ordered = rows.join(broken, on="trip_id", how="anti").sort(
@@ -221,7 +248,7 @@ def _build_edges_and_weights(
         hops = hops.filter(~same_station)
 
         joined = (
-            hops.join(_scan_bucket(trips, bucket), on="trip_id", how="left")
+            hops.join(_bucket_trips(trips, rows), on="trip_id", how="left")
             .join(routes_df, on="route_id", how="left")
             .with_columns(
                 pl.col("mode").fill_null("other"),
@@ -235,79 +262,73 @@ def _build_edges_and_weights(
             _band(pl.col("departure_secs")).alias("_band"),
         )
 
-        edge_parts.append(
+        edge_total = _fold_edges(
+            edge_total,
             joined.group_by(keys).agg(
                 pl.col("trip_id").n_unique().alias("trip_count"),
                 pl.col("route_id").drop_nulls().unique().alias("routes"),
                 pl.col("line_key").drop_nulls().unique().alias("lines"),
                 pl.col("_runtime").sum().alias("runtime_sum"),
                 pl.col("_runtime").count().alias("runtime_n"),
+            ),
+            keys,
+        )
+        if per_service is not None:
+            part = (
+                joined.filter(pl.col("_band").is_not_null() & pl.col("service_id").is_not_null())
+                .group_by([*keys, "service_id", "_band"])
+                .agg(pl.col("trip_id").n_unique().alias("trips"))
+                .rename({"_band": "band"})
+                .join(per_service, on="service_id", how="inner")
+                .group_by([*keys, "dow", "band"])
+                .agg((pl.col("trips").cast(pl.Float64) * pl.col("n_dates")).sum().alias("weighted"))
             )
-        )
-        weight_parts.append(
-            joined.filter(pl.col("_band").is_not_null() & pl.col("service_id").is_not_null())
-            .group_by([*keys, "service_id", "_band"])
-            .agg(pl.col("trip_id").n_unique().alias("trips"))
-            .rename({"_band": "band"})
-        )
+            weight_total = (
+                part
+                if weight_total is None
+                else pl.concat([weight_total, part])
+                .group_by([*keys, "dow", "band"])
+                .agg(pl.col("weighted").sum())
+            )
 
-    merged = pl.concat(edge_parts)
-    totals = merged.group_by(keys).agg(
-        pl.col("trip_count").sum().cast(pl.UInt32),
-        pl.col("runtime_sum").sum(),
-        pl.col("runtime_n").sum(),
-    )
-
-    def distinct_count(column: str, alias: str) -> pl.DataFrame:
-        return (
-            merged.select(*keys, column)
-            .explode(column, empty_as_null=False)
-            .drop_nulls(column)
-            .group_by(keys)
-            .agg(pl.col(column).n_unique().cast(pl.UInt32).alias(alias))
-        )
-
+    totals = edge_total if edge_total is not None else _empty_edge_totals()
     edges = (
-        totals.join(distinct_count("routes", "route_count"), on=keys, how="left")
-        .join(distinct_count("lines", "line_count"), on=keys, how="left")
-        .with_columns(
-            pl.col("route_count").fill_null(0),
-            pl.col("line_count").fill_null(0),
+        totals.with_columns(
+            pl.col("trip_count").cast(pl.UInt32),
+            pl.col("routes").list.len().cast(pl.UInt32).alias("route_count"),
+            pl.col("lines").list.len().cast(pl.UInt32).alias("line_count"),
             pl.when(pl.col("runtime_n") > 0)
             .then(pl.col("runtime_sum") / pl.col("runtime_n"))
             .otherwise(None)
             .alias("mean_runtime_s"),
         )
-        .drop("runtime_sum", "runtime_n")
+        .drop("runtime_sum", "runtime_n", "routes", "lines")
         .sort(keys)
     )
-    edges = with_stable_key(edges, "edge_key", "edge", keys)
+    edges = with_stable_key(edges, "edge_key", "edge", keys, source_id())
 
-    trip_weights = (
-        pl.concat(weight_parts)
-        .group_by([*keys, "service_id", "band"])
-        .agg(pl.col("trips").sum())
-        .join(edges.select(*keys, "edge_key"), on=keys, how="inner")
-        .select("edge_key", "service_id", "band", "trips")
+    weighted = (
+        weight_total.join(edges.select(*keys, "edge_key"), on=keys, how="inner").select(
+            "edge_key", "dow", "band", "weighted"
+        )
+        if weight_total is not None
+        else pl.DataFrame(
+            schema={"edge_key": pl.Int64, "dow": pl.Int8, "band": pl.String, "weighted": pl.Float64}
+        )
     )
-    return edges, trip_weights
+    return edges, weighted
 
 
-def _edge_weights(trip_weights: pl.DataFrame, service_days: pl.DataFrame | None) -> pl.DataFrame:
-    """Average trips per day for each `(edge, ISO weekday, band)`: the sum over
-    services of `trips x (dates that service runs on that weekday)`, divided by
-    the number of distinct dates of that weekday with any service."""
-    if service_days is None or service_days.is_empty() or trip_weights.is_empty():
+def _edge_weights(weighted: pl.DataFrame, per_weekday: pl.DataFrame | None) -> pl.DataFrame:
+    """Average trips per day for each `(edge, ISO weekday, band)`: the weighted sum from
+    `_build_edges_and_weights` divided by the number of distinct dates of that weekday with any
+    service."""
+    if per_weekday is None or weighted.is_empty():
         return _empty_weights()
-
-    per_service, per_weekday = weekday_date_counts(service_days)
     return (
-        trip_weights.lazy()
-        .join(per_service.lazy(), on="service_id", how="inner")
-        .group_by("edge_key", "dow", "band")
-        .agg((pl.col("trips").cast(pl.Float64) * pl.col("n_dates")).sum().alias("_weighted"))
+        weighted.lazy()
         .join(per_weekday.lazy(), on="dow", how="inner")
-        .with_columns((pl.col("_weighted") / pl.col("n_total")).alias("trips_per_day"))
+        .with_columns((pl.col("weighted") / pl.col("n_total")).alias("trips_per_day"))
         .with_columns(
             (
                 pl.col("band").replace_strict(BAND_MINUTES, return_dtype=pl.Int32)
@@ -406,23 +427,21 @@ def _transfer_edges(
 def build_transit_graph(
     tables: Tables,
     stops: pl.DataFrame,
-    service_days: pl.DataFrame | None = None,
+    service_days: pl.DataFrame | pl.LazyFrame | None = None,
+    stop_time_buckets: Iterable[pl.DataFrame] | None = None,
 ) -> TransitGraph:
     """`tables` is the full Bronze snapshot (lazy, as loaded by
     `pipeline._load_tables`, or eager frames in tests); `stops` is the
     snapshot's classified Silver `stops`; `service_days` is the
     expanded service calendar (`service_calendar.py`), or `None` if the feed has
-    no calendar — edges are still built, just without per-day weights."""
+    no calendar — edges are still built, just without per-day weights. `stop_time_buckets` are the
+    typed `stop_times` partitions (`partitions.read_buckets`); without them the buckets are cut
+    from `tables["stop_times"]`."""
     lazy = {name: t.lazy() for name, t in tables.items()}
     stops = assign_stations(stops)
     stations = build_stations(stops)
 
-    nodes = stations.filter(
-        (pl.col("geographic_scope") == "inside") | (pl.col("network_relation") != "external")
-    ).select(list(NODE_COLUMNS))
-    stop_station = stops.select("stop_id", "station_id").join(
-        nodes.select("station_id"), on="station_id", how="semi"
-    )
+    stop_station = stops.select("stop_id", "station_id")
 
     diagnostics = {
         "hops_considered": 0,
@@ -431,8 +450,23 @@ def build_transit_graph(
         "negative_runtime_hops": 0,
         "broken_sequence_trips": 0,
     }
-    edges, trip_weights = _build_edges_and_weights(lazy, stop_station, diagnostics)
-    weights = _edge_weights(trip_weights, service_days)
+    if stop_time_buckets is None:
+        stop_time_buckets = (frame for _, frame in typed_buckets(lazy["stop_times"]))
+    served_stops: set[str] = set()
+    per_service, per_weekday = (
+        weekday_date_counts(service_days) if service_days is not None else (None, None)
+    )
+    edges, weighted = _build_edges_and_weights(
+        lazy, stop_station, diagnostics, stop_time_buckets, served_stops, per_service
+    )
+    served_stations = stops.filter(pl.col("stop_id").is_in(list(served_stops)))["station_id"]
+    nodes = stations.filter(pl.col("station_id").is_in(served_stations.implode())).select(
+        list(NODE_COLUMNS)
+    )
+    stop_station = stop_station.join(nodes.select("station_id"), on="station_id", how="semi")
+    logger.info("edges built%s", memory_note())
+    weights = _edge_weights(weighted, per_weekday)
+    logger.info("edge weights built%s", memory_note())
 
     coords = nodes.select("station_id", "station_key", "station_lat", "station_lon")
     avg_daily = weights.group_by("edge_key").agg(
@@ -489,10 +523,13 @@ def build_transit_graph(
         stop_station,
         nodes,
     )
+    logger.info("transfers built%s", memory_note())
     edge_geometry, geometry_info = build_edge_geometry(nodes, edges)
+    logger.info("geometry built%s", memory_note())
     diagnostics |= geometry_info
     node_metrics, corridors, info = compute_analytics(nodes, edges, transfer_edges)
     diagnostics |= info
+    logger.info("analytics done%s", memory_note())
     diagnostics["nodes"] = nodes.height
     return TransitGraph(
         nodes=nodes,

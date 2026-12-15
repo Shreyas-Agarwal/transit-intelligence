@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, partly replaced: [ADR 0015](0015-transit-network-representation-and-silver-data-contract.md)
+Replaced by [ADR 0021](0021-region-free-national-silver.md): Silver no longer has a subset. Earlier, partly replaced: [ADR 0015](0015-transit-network-representation-and-silver-data-contract.md)
 replaces the stop-name prefix with a coordinate boundary.
 
 ## Date
