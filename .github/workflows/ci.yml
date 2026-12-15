@@ -4,13 +4,13 @@ name: Continuous Integration
 # rather than owning a shared build. This workflow never names a domain or
 # its language: it lists domains/*/ directories at run time and runs `make
 # ci` in each — a convention every domain is expected to provide (see
-# domains/ingestion/Makefile). Adding a domain never
-# requires editing this file.
+# domains/ingestion/Makefile). Adding a domain never requires editing this
+# file.
 #
-# Toolchains for every domain (Rust, Python/uv, ...) come from the repo-root
-# mise.toml via jdx/mise-action, installed once per job — the job doesn't
-# know or care which of those toolchains the domain it's building actually
-# uses.
+# Minutes: GitHub bills every job rounded up to a whole minute and each job
+# pays its own checkout and toolchain install, so all domains run in ONE job
+# (toolchains installed once, from the repo-root mise.toml), superseded runs
+# are cancelled, and the Rust build cache is kept between runs.
 
 on:
   push:
@@ -21,30 +21,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  discover:
-    name: Discover domains
+  domains:
+    name: Domains (make ci)
     runs-on: ubuntu-latest
-    outputs:
-      domains: ${{ steps.list.outputs.domains }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: List domains/*/ directories
-        id: list
-        run: |
-          domains=$(find domains -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | jq -R -s -c 'split("\n")[:-1]')
-          echo "domains=$domains" >> "$GITHUB_OUTPUT"
-
-  domain-ci:
-    name: domains/${{ matrix.domain }}
-    needs: discover
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        domain: ${{ fromJson(needs.discover.outputs.domains) }}
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -52,5 +37,24 @@ jobs:
       - name: Install toolchains (mise.toml)
         uses: jdx/mise-action@v2
 
-      - name: make ci
-        run: make -C "domains/${{ matrix.domain }}" ci
+      # Caches target/ and the cargo registry, keyed on Cargo.lock.
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: domains/ingestion/extract
+
+      # Every domain runs even if an earlier one fails, so one push reports
+      # all failures (what fail-fast: false gave the old matrix).
+      - name: make ci in every domain
+        run: |
+          failed=""
+          for dir in domains/*/; do
+            domain=$(basename "$dir")
+            echo "::group::domains/$domain"
+            make -C "$dir" ci || failed="$failed $domain"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::make ci failed in:$failed"
+            exit 1
+          fi
