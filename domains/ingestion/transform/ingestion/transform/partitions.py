@@ -18,6 +18,7 @@ from pathlib import Path
 import polars as pl
 
 from .contract import typed
+from .reliability import broken_trips
 
 N_BUCKETS = 32
 PARTITION_DIR = "stop_times"
@@ -46,3 +47,18 @@ def read_buckets(root: Path) -> Iterator[pl.DataFrame]:
     """The partitions written under `root`, in bucket order."""
     for path in sorted((root / PARTITION_DIR).glob("bucket=*.parquet")):
         yield pl.read_parquet(path)
+
+
+def ordered_trips(rows: pl.DataFrame) -> tuple[pl.DataFrame, int, int]:
+    """The usable rows of one bucket, in stop order: `(rows, broken_trips, duplicate_rows)`.
+
+    A trip whose stop order can't be trusted (`reliability.broken_trips`) is left out whole, since
+    pairing its remaining rows would invent links. Rows are sorted by `(trip_id, stop_sequence)`
+    and a repeated `(trip_id, stop_sequence)` keeps its first row. The graph and the journey
+    patterns both read stop order through this, so they cannot disagree."""
+    broken = broken_trips(rows)
+    ordered = rows.join(broken, on="trip_id", how="anti").sort(
+        ["trip_id", "stop_sequence"], maintain_order=True
+    )
+    deduped = ordered.unique(subset=["trip_id", "stop_sequence"], keep="first", maintain_order=True)
+    return deduped, broken.height, ordered.height - deduped.height

@@ -34,6 +34,7 @@ Numbers are never reused.
 | [0019](0019-comparison-api.md) | FastAPI service that compares timetables | Accepted, amended by 0020 |
 | [0020](0020-static-published-dataset.md) | Static published data for the public site | Accepted |
 | [0021](0021-region-free-national-silver.md) | Region-free national Silver, source namespace, partitioned `stop_times` | Accepted |
+| [0022](0022-journey-patterns.md) | Journey patterns as canonical Silver | Accepted |
 
 ## Retired
 

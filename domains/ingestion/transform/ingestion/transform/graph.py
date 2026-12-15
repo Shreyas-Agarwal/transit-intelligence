@@ -44,8 +44,7 @@ from .contract import typed
 from .geometry import build_edge_geometry, haversine_m
 from .ids import with_stable_key
 from .modes import mode_family
-from .partitions import typed_buckets
-from .reliability import broken_trips
+from .partitions import ordered_trips, typed_buckets
 from .runlog import memory_note
 from .service_calendar import weekday_date_counts
 from .source import source_id
@@ -153,8 +152,8 @@ def _fold_edges(total: pl.DataFrame | None, part: pl.DataFrame, keys: list[str])
     both = part if total is None else pl.concat([total, part])
     return both.group_by(keys).agg(
         pl.col("trip_count").sum(),
-        pl.col("routes").explode().unique(),
-        pl.col("lines").explode().unique(),
+        pl.col("routes").explode(empty_as_null=False).unique(),
+        pl.col("lines").explode(empty_as_null=False).unique(),
         pl.col("runtime_sum").sum(),
         pl.col("runtime_n").sum(),
     )
@@ -223,15 +222,9 @@ def _build_edges_and_weights(
         logger.info("graph bucket %d%s", number, memory_note())
         served_stops.update(rows["stop_id"].drop_nulls().unique().to_list())
         rows = _edge_columns(rows)
-        broken = broken_trips(rows)
-        diagnostics["broken_sequence_trips"] += broken.height
-        ordered = rows.join(broken, on="trip_id", how="anti").sort(
-            ["trip_id", "stop_sequence"], maintain_order=True
-        )
-        deduped = ordered.unique(
-            subset=["trip_id", "stop_sequence"], keep="first", maintain_order=True
-        )
-        diagnostics["duplicate_stop_time_rows"] += ordered.height - deduped.height
+        deduped, broken, duplicates = ordered_trips(rows)
+        diagnostics["broken_sequence_trips"] += broken
+        diagnostics["duplicate_stop_time_rows"] += duplicates
 
         hops = (
             deduped.with_columns(
