@@ -1,0 +1,22 @@
+# Cities the pipeline can cut out of the national network (Sprint 07, Objective 4).
+#
+# A city is a view over national Silver, not a copy of it. The boundary decides which
+# stations are inside; the stations its trips continue to are its boundary stations.
+#
+# boundary.type is "bbox" (WGS84 degrees). A GeoJSON polygon is planned for Sprint 08 and is
+# rejected for now rather than read as something it is not.
+#
+# Zürich is the box the site has used since v1.0.0, so its view can be compared with that release.
+
+[[city]]
+id = "zurich"
+name = "Zürich"
+country = "CH"
+source = "ch-opentransportdata"
+
+[city.boundary]
+type = "bbox"
+min_lat = 47.32
+max_lat = 47.46
+min_lon = 8.44
+max_lon = 8.63

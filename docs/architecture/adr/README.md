@@ -27,14 +27,15 @@ Numbers are never reused.
 | [0012](0012-browser-local-self-service-analytics-studio.md) | Browser-local static analytics | Accepted |
 | [0013](0013-adopt-polyglot-domain-driven-monorepo-architecture.md) | Domain-first monorepo and languages | Accepted |
 | [0014](0014-local-first-durable-state-gtfs-static-downloader.md) | Local-first static downloader | Accepted |
-| [0015](0015-transit-network-representation-and-silver-data-contract.md) | Network model and Silver data contract | Accepted, amended by 0021 |
-| [0016](0016-silver-reliability-model.md) | Silver reliability model | Accepted, amended by 0021 |
+| [0015](0015-transit-network-representation-and-silver-data-contract.md) | Network model and Silver data contract | Accepted, amended by 0021 and 0023 |
+| [0016](0016-silver-reliability-model.md) | Silver reliability model | Accepted, amended by 0021 and 0023 |
 | [0017](0017-edge-geometry.md) | Edge geometry | Accepted |
 | [0018](0018-web-application-and-map-context.md) | Web app, its dependencies and map context data | Accepted |
 | [0019](0019-comparison-api.md) | FastAPI service that compares timetables | Accepted, amended by 0020 |
 | [0020](0020-static-published-dataset.md) | Static published data for the public site | Accepted |
 | [0021](0021-region-free-national-silver.md) | Region-free national Silver, source namespace, partitioned `stop_times` | Accepted |
 | [0022](0022-journey-patterns.md) | Journey patterns as canonical Silver | Accepted |
+| [0023](0023-city-list-and-city-view.md) | City list and city view | Accepted |
 
 ## Retired
 

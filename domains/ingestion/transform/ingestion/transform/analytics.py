@@ -54,12 +54,14 @@ def _pagerank(
     return rank
 
 
-def _betweenness(n: int, adj: list[list[int]]) -> tuple[list[float], int]:
+def _betweenness(
+    n: int, adj: list[list[int]], exact_max_nodes: int = BETWEENNESS_EXACT_MAX_NODES
+) -> tuple[list[float], int]:
     """Brandes' algorithm, unweighted (hop count), directed, normalised by
     (n-1)(n-2). Returns `(scores, pivots_used)`; `pivots_used < n` means the
     scores are a sampled approximation."""
     bc = [0.0] * n
-    if n <= BETWEENNESS_EXACT_MAX_NODES:
+    if n <= exact_max_nodes:
         sources = list(range(n))
     else:
         step = n / BETWEENNESS_SAMPLE_PIVOTS
@@ -250,7 +252,10 @@ def articulation_points[Station: (str, int)](links: list[tuple[Station, Station]
 
 
 def compute_analytics(
-    nodes: pl.DataFrame, edges: pl.DataFrame, transfers: pl.DataFrame | None = None
+    nodes: pl.DataFrame,
+    edges: pl.DataFrame,
+    transfers: pl.DataFrame | None = None,
+    exact_max_nodes: int = BETWEENNESS_EXACT_MAX_NODES,
 ) -> tuple[pl.DataFrame, pl.DataFrame, dict[str, int]]:
     """`(node_metrics, busiest_corridors, info)`; `info` carries the run's
     diagnostics (component counts, traversal-check results, betweenness pivots).
@@ -287,7 +292,7 @@ def compute_analytics(
         pair_weight[key] = pair_weight.get(key, 0.0) + w
 
     adj = [list(neigh) for neigh in out]
-    betweenness, pivots = _betweenness(n, adj)
+    betweenness, pivots = _betweenness(n, adj, exact_max_nodes)
 
     # Connectivity is what a passenger can reach: riding edges *plus* walking
     # transfers (rail "Zürich HB" and tram "Zürich, Bahnhofquai/HB" are different

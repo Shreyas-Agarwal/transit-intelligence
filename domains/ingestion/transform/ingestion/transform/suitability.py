@@ -138,10 +138,16 @@ class FactsCollector:
         return facts
 
 
-def critical_stations(graph: TransitGraph) -> tuple[set[str], set[str]]:
+def critical_stations(
+    graph: TransitGraph, within: frozenset[str] | None = None
+) -> tuple[set[str], set[str]]:
     """`(hubs, bridges)`: the busiest stations, and those whose removal
-    disconnects the network (riding edges plus walking transfers)."""
-    metrics = graph.node_metrics.sort(
+    disconnects the network (riding edges plus walking transfers). `within` limits both
+    to a city's own stations; the stations beyond its boundary are not its hubs."""
+    metrics = graph.node_metrics
+    if within is not None:
+        metrics = metrics.filter(pl.col("station_id").is_in(list(within)))
+    metrics = metrics.sort(
         [pl.col("strength_in") + pl.col("strength_out"), pl.col("station_id")],
         descending=[True, False],
     )
@@ -151,16 +157,21 @@ def critical_stations(graph: TransitGraph) -> tuple[set[str], set[str]]:
         for frame in (graph.edges, graph.transfer_edges)
         for pair in frame.select("source_station_id", "target_station_id").iter_rows()
     ]
-    return hubs, articulation_points(links)
+    bridges = articulation_points(links)
+    return hubs, bridges if within is None else bridges & within
 
 
 def assess(
-    checks: list[Check], facts: NetworkFacts, graph: TransitGraph | None
+    checks: list[Check],
+    facts: NetworkFacts,
+    graph: TransitGraph | None,
+    within: frozenset[str] | None = None,
 ) -> dict[str, dict[str, object]]:
-    """Status and reasons for every use. `graph` is None when it couldn't be built."""
+    """Status and reasons for every use. `graph` is None when it couldn't be built.
+    `within` judges a city: only its own stations count as hubs and bridges."""
     blocking: dict[str, list[str]] = {use: [] for use in USES}
 
-    hubs, bridges = critical_stations(graph) if graph else (set(), set())
+    hubs, bridges = critical_stations(graph, within) if graph else (set(), set())
     bad_hubs = sorted(hubs & facts.defective_stations)
     bad_bridges = sorted(bridges & facts.defective_stations)
 
