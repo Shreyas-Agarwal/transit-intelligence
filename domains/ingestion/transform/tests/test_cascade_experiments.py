@@ -12,7 +12,7 @@ from ingestion.transform.cascade_experiments import (
     rankings,
 )
 from ingestion.transform.cascade_sweep import load_peak, sweep
-from tests.test_cascade_sweep import DAY, _silver
+from tests.test_cascade_sweep import BOX, DAY, _silver
 
 
 def _runs(*rows: tuple[int, int, str, str, float, int]) -> pl.DataFrame:
@@ -83,7 +83,7 @@ def test_each_further_minute_of_delay_is_set_against_what_it_adds():
 
 
 def test_a_station_is_a_source_and_a_sink(tmp_path: Path):
-    peak = load_peak(_silver(tmp_path), DAY, 7)
+    peak = load_peak(_silver(tmp_path), DAY, 7, boundary=BOX)
     runs, stations = sweep(peak, [300])
     runs = runs.with_columns(hour=pl.lit(7))
     stations = stations.with_columns(hour=pl.lit(7))
@@ -104,7 +104,7 @@ def test_a_station_is_a_source_and_a_sink(tmp_path: Path):
 
 
 def test_positions_run_from_the_first_stop_to_the_last(tmp_path: Path):
-    peak = load_peak(_silver(tmp_path), DAY, 7)
+    peak = load_peak(_silver(tmp_path), DAY, 7, boundary=BOX)
 
     of_first = [
         peak.position[i]

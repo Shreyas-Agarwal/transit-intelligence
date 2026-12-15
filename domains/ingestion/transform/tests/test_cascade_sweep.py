@@ -7,6 +7,10 @@ import polars as pl
 import pytest
 
 from ingestion.transform.cascade_sweep import areas, load_peak, run_one, sweep
+from ingestion.transform.city import get_city
+
+# The box of v1.0.0, around the stops the fixtures put in Zürich.
+BOX = get_city("zurich-v1").boundary
 
 DAY = dt.date(2026, 12, 16)
 SEVEN = 7 * 3600
@@ -67,7 +71,7 @@ def _silver(root: Path) -> Path:
 
 
 def test_the_peak_is_read_with_its_lanes_blocks_and_holdable_stops(tmp_path: Path):
-    peak = load_peak(_silver(tmp_path), DAY, 7)
+    peak = load_peak(_silver(tmp_path), DAY, 7, boundary=BOX)
     table = peak.timetable
 
     by_trip = dict(zip(peak.trip_id, peak.mode, strict=True))
@@ -102,14 +106,14 @@ def test_platform_capacity_is_that_of_the_whole_day(tmp_path: Path):
     bucket = silver / "stop_times" / "bucket=00.parquet"
     pl.concat([pl.read_parquet(bucket), evening]).write_parquet(bucket)
 
-    peak = load_peak(silver, DAY, 7)
+    peak = load_peak(silver, DAY, 7, boundary=BOX)
 
     at_b = next(i for i, station in enumerate(peak.station) if station == "B")
     assert peak.timetable.capacity[peak.timetable.platform[at_b]] == 2
 
 
 def test_a_held_tram_holds_up_the_one_behind(tmp_path: Path):
-    peak = load_peak(_silver(tmp_path), DAY, 7)
+    peak = load_peak(_silver(tmp_path), DAY, 7, boundary=BOX)
     first_at_a = next(
         i
         for i in peak.holdable
@@ -130,7 +134,7 @@ def test_a_held_tram_holds_up_the_one_behind(tmp_path: Path):
 
 
 def test_a_sweep_covers_every_stop_and_delay_alike_on_several_workers(tmp_path: Path):
-    peak = load_peak(_silver(tmp_path), DAY, 7)
+    peak = load_peak(_silver(tmp_path), DAY, 7, boundary=BOX)
 
     runs, stations = sweep(peak, [180, 480])
     again = sweep(peak, [180, 480], workers=2)
@@ -161,4 +165,4 @@ def test_areas_do_not_chain():
 
 def test_a_day_without_trips_is_refused(tmp_path: Path):
     with pytest.raises(ValueError, match="no trips"):
-        load_peak(_silver(tmp_path), dt.date(2030, 1, 1), 7)
+        load_peak(_silver(tmp_path), dt.date(2030, 1, 1), 7, boundary=BOX)

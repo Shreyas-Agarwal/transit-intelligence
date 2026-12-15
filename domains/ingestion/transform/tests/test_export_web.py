@@ -8,12 +8,16 @@ import polars as pl
 import pytest
 
 from ingestion.transform import validate as validate_module
+from ingestion.transform.city import get_city
+from ingestion.transform.city_view import city_view
 from ingestion.transform.export_web import ExportError, _holds, export_web, main
 from ingestion.transform.pipeline import transform_snapshot
 from ingestion.transform.snapshots import Snapshot
 
 EXCERPT = Path(__file__).parent / "fixtures" / "real_excerpt"
 VERSION = "gtfs_fp2026_20261210"
+# The box of v1.0.0: the excerpt is the stops around Zürich.
+CITY = get_city("zurich-v1")
 
 
 @pytest.fixture
@@ -24,6 +28,7 @@ def graph(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("GTFS_S_SILVER_DIR", str(tmp_path / "static"))
     monkeypatch.setenv("GTFS_S_SILVER_GRAPH_DIR", str(tmp_path / "graph"))
     monkeypatch.setenv("GTFS_S_SILVER_CASCADE_DIR", str(tmp_path / "cascade"))
+    monkeypatch.setenv("GTFS_S_SILVER_CITY_DIR", str(tmp_path / "city"))
     shutil.copytree(EXCERPT, tmp_path / "bronze" / VERSION)
     result = transform_snapshot(Snapshot(version=VERSION, path=tmp_path / "bronze" / VERSION))
     assert result.graph_path is not None
@@ -31,12 +36,13 @@ def graph(tmp_path, monkeypatch) -> Path:
 
 
 def test_export_holds_every_station_edge_and_weight_the_map_reads(graph, tmp_path):
-    meta = export_web(tmp_path / "web")
+    meta = export_web(tmp_path / "web", CITY)
 
     edges = pl.read_parquet(tmp_path / "web" / "edges.parquet")
     nodes = pl.read_parquet(tmp_path / "web" / "nodes.parquet")
     weights = pl.read_parquet(tmp_path / "web" / "weights.parquet")
-    assert edges.height == meta["edges"] == pl.read_parquet(graph / "edges.parquet").height
+    assert edges.height == meta["edges"]
+    assert edges.height <= pl.read_parquet(graph / "edges.parquet").height
     assert edges["coordinates"].null_count() == 0
     assert set(edges["source_station_key"]) <= set(nodes["station_key"])
     assert weights.columns == ["edge_key", "dow", "band", "trips_per_day"]
@@ -81,26 +87,42 @@ def test_the_quoted_holds_come_from_the_delay_profiles(tmp_path):
 
 def test_facts_file_matches_the_exported_metadata(graph, tmp_path):
     facts = tmp_path / "facts.json"
-    assert main(["--out", str(tmp_path / "web"), "--facts", str(facts)]) == 0
+    assert main(["zurich-v1", "--out", str(tmp_path / "web"), "--facts", str(facts)]) == 0
     assert facts.read_text() == (tmp_path / "web" / "meta.json").read_text()
 
 
-@pytest.mark.parametrize(
-    ("file", "content", "message"),
-    [
-        ("contract.json", {"contract_version": "2"}, "transform it again"),
-        ("suitability.json", {"network_construction": {"status": "unsuitable"}}, "unsuitable"),
-    ],
-)
-def test_an_outdated_or_unfit_snapshot_is_not_exported(graph, tmp_path, file, content, message):
-    (graph / file).write_text(json.dumps(content))
+def test_an_outdated_snapshot_is_not_exported(graph, tmp_path):
+    (graph / "contract.json").write_text(json.dumps({"contract_version": "2"}))
 
-    with pytest.raises(ExportError, match=message):
-        export_web(tmp_path / "web")
+    with pytest.raises(ExportError, match="transform it again"):
+        export_web(tmp_path / "web", CITY)
     assert not (tmp_path / "web").exists()
+
+
+def test_a_snapshot_unsuitable_for_the_city_is_not_exported(graph, tmp_path):
+    city_view(CITY)  # builds and caches the view
+    view = tmp_path / "city" / CITY.id / VERSION / "view.json"
+    meta = json.loads(view.read_text())
+    meta["suitability"]["network_construction"]["status"] = "unsuitable"
+    view.write_text(json.dumps(meta))
+
+    with pytest.raises(ExportError, match="unsuitable"):
+        export_web(tmp_path / "web", CITY)
+    assert not (tmp_path / "web").exists()
+
+
+def test_the_metadata_names_the_city_and_the_box_its_map_opens_on(graph, tmp_path):
+    meta = export_web(tmp_path / "web", CITY)
+    assert meta["city"] == {"id": "zurich-v1", "name": CITY.name, "country": "CH"}
+    assert meta["region"] == {
+        "min_lat": 47.32,
+        "max_lat": 47.46,
+        "min_lon": 8.44,
+        "max_lon": 8.63,
+    }
 
 
 def test_no_snapshot_is_reported(tmp_path, monkeypatch):
     monkeypatch.setenv("GTFS_S_SILVER_GRAPH_DIR", str(tmp_path / "none"))
     with pytest.raises(ExportError, match="run the transform first"):
-        export_web(tmp_path / "web")
+        export_web(tmp_path / "web", CITY)

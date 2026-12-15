@@ -53,14 +53,14 @@ def compare_root() -> Path:
     return repo_root / "data" / "silver" / source_id() / "compare"
 
 
-def cascade_root() -> Path:
-    """`<repo_root>/data/silver/cascade` by default, overridable with
-    `GTFS_S_SILVER_CASCADE_DIR` — where delay sweeps are written."""
+def cascade_root(city_id: str) -> Path:
+    """`<repo_root>/data/silver/<source_id>/cascade/<city_id>` by default, where a city's delay
+    sweeps are written. `GTFS_S_SILVER_CASCADE_DIR` names the directory that holds the cities."""
     cascade_dir = os.environ.get("GTFS_S_SILVER_CASCADE_DIR")
     if cascade_dir:
-        return Path(cascade_dir)
+        return Path(cascade_dir) / city_id
     repo_root = Path(__file__).resolve().parents[5]
-    return repo_root / "data" / "silver" / source_id() / "cascade"
+    return repo_root / "data" / "silver" / source_id() / "cascade" / city_id
 
 
 def city_root(city_id: str) -> Path:

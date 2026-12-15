@@ -22,7 +22,7 @@ The map reads `static/data/`, which is not committed. From `domains/ingestion/tr
 transform run:
 
 ```bash
-uv run python -m ingestion.transform.export_web \
+uv run python -m ingestion.transform.export_web zurich \
   --out ../../web/static/data --facts ../../web/src/lib/facts.json
 ```
 

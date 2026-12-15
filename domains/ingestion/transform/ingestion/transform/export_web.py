@@ -1,6 +1,6 @@
 """Browser-ready export of a graph snapshot for `domains/web` (ADR 0012).
 
-`python -m ingestion.transform.export_web --out DIR [--version V] [--facts FILE]`
+`python -m ingestion.transform.export_web CITY --out DIR [--version V] [--facts FILE]`
 
 Writes only what the site reads: `nodes.parquet`, `edges.parquet` (with each
 line's coordinates), `weights.parquet` and `meta.json`, and for the analysis
@@ -23,11 +23,12 @@ import polars as pl
 
 from .cascade_export import FILES as DELAY_FILES
 from .cascade_export import export_delays, latest_experiments
+from .city import City, CityError, get_city
+from .city_view import CityViewError, city_view
 from .contract import CONTRACT_VERSION
 from .paths import bronze_root, is_snapshot_dir
-from .region import ZurichConfig, inside
 from .resilience import ALL_DAY, cut_impacts, walk_links
-from .silver_paths import SilverLayout, cascade_root, graph_root, silver_root
+from .silver_paths import cascade_root, silver_root
 
 # The cases the home page quotes: weak points on weekdays with walks up to this
 # far, and how often holds of these lengths make no other trip late.
@@ -64,30 +65,19 @@ def _holds(delay_file: Path) -> dict[str, object]:
     }
 
 
-def export_web(out: Path, version: str | None = None) -> dict[str, object]:
-    """Exports `version` (default: the latest graph) into `out` and returns the
-    metadata written."""
-    layout = SilverLayout(graph_root())
-    version = version or layout.current_latest_version()
-    if version is None:
-        raise ExportError("no graph snapshot yet; run the transform first")
-    source = layout.final_dir(version)
-    if not (source / "contract.json").exists():
-        raise ExportError(f"no graph snapshot {version}")
+def export_web(out: Path, city: City, version: str | None = None) -> dict[str, object]:
+    """Exports the view of `city` on `version` (default: the latest graph) into `out` and
+    returns the metadata written."""
+    try:
+        view = city_view(city, version)
+    except CityViewError as error:
+        raise ExportError(str(error)) from None
+    version = view.version
+    if view.suitability["network_construction"]["status"] == "unsuitable":
+        raise ExportError(f"{version} is unsuitable for network construction in {city.name}")
 
-    contract = json.loads((source / "contract.json").read_text())
-    if contract["contract_version"] != CONTRACT_VERSION:
-        raise ExportError(
-            f"{version} has contract version {contract['contract_version']}, "
-            f"need {CONTRACT_VERSION}; transform it again"
-        )
-    suitability = json.loads((source / "suitability.json").read_text())
-    if suitability["network_construction"]["status"] == "unsuitable":
-        raise ExportError(f"{version} is unsuitable for network construction")
-
-    stations = pl.read_parquet(source / "nodes.parquet")
-    nodes = stations.join(
-        pl.read_parquet(source / "node_metrics.parquet").select("station_key", "betweenness"),
+    nodes = view.nodes.join(
+        view.node_metrics.select("station_key", "betweenness"),
         on="station_key",
         how="left",
         maintain_order="left",
@@ -96,30 +86,24 @@ def export_web(out: Path, version: str | None = None) -> dict[str, object]:
         "station_name",
         "station_lon",
         "station_lat",
-        inside("station_lat", "station_lon").alias("inside"),
+        (pl.col("relation") == "inside").alias("inside"),
         "betweenness",
     )
-    edges = (
-        pl.read_parquet(source / "edges.parquet")
-        .join(
-            pl.read_parquet(source / "edge_geometry.parquet").select("edge_key", "coordinates"),
-            on="edge_key",
-            how="left",
-            maintain_order="left",
-        )
-        .select(
-            "edge_key",
-            "mode",
-            "source_station_key",
-            "target_station_key",
-            "coordinates",
-            "mean_runtime_s",
-        )
+    edges = view.edges.join(
+        view.edge_geometry.select("edge_key", "coordinates"),
+        on="edge_key",
+        how="left",
+        maintain_order="left",
+    ).select(
+        "edge_key",
+        "mode",
+        "source_station_key",
+        "target_station_key",
+        "coordinates",
+        "mean_runtime_s",
     )
-    weights = pl.read_parquet(source / "edge_weights.parquet").select(
-        "edge_key", "dow", "band", "trips_per_day"
-    )
-    walks = walk_links(stations, pl.read_parquet(source / "transfer_edges.parquet"))
+    weights = view.edge_weights.select("edge_key", "dow", "band", "trips_per_day")
+    walks = walk_links(view.nodes, view.transfer_edges)
     contexts, cuts = cut_impacts(edges, weights, walks, set(nodes.filter("inside")["station_key"]))
 
     out.mkdir(parents=True, exist_ok=True)
@@ -135,23 +119,25 @@ def export_web(out: Path, version: str | None = None) -> dict[str, object]:
 
     snapshots = sorted(p.name for p in bronze_root().glob("*") if is_snapshot_dir(p))
     meta: dict[str, object] = {
+        "city": {"id": city.id, "name": city.name, "country": city.country},
         "snapshot": version,
-        "contract_version": contract["contract_version"],
+        "contract_version": CONTRACT_VERSION,
         "stations": nodes.height,
         "edges": edges.height,
         "weight_rows": weights.height,
         "static_snapshots": len(snapshots),
         "first_snapshot": snapshots[0] if snapshots else version,
         "last_snapshot": snapshots[-1] if snapshots else version,
-        "region": asdict(ZurichConfig()),
+        # The box the map opens on.
+        "region": asdict(city.boundary.bounds()),
         "weak_points": _weak_points(contexts),
     }
-    experiments = latest_experiments(cascade_root(), version)
+    experiments = latest_experiments(cascade_root(city.id), version)
     # Never leave the files of another day or snapshot beside these.
     for name in DELAY_FILES:
         (out / name).unlink(missing_ok=True)
     if experiments is not None:
-        meta["delay_date"] = export_delays(out, silver_root() / version, experiments)
+        meta["delay_date"] = export_delays(out, silver_root() / version, experiments, city.boundary)
         meta["holds"] = _holds(out / "delay.json")
     _write_json(out / "meta.json", meta)
     return meta
@@ -164,18 +150,22 @@ def _write_json(path: Path, data: dict[str, object]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m ingestion.transform.export_web")
+    parser.add_argument("city", help="a city id from cities.toml")
     parser.add_argument("--out", type=Path, required=True, help="directory for the browser files")
     parser.add_argument("--version", help="graph snapshot to export (default: latest)")
     parser.add_argument("--facts", type=Path, help="also write the metadata to this file")
     args = parser.parse_args(argv)
     try:
-        meta = export_web(args.out, args.version)
-    except ExportError as error:
+        meta = export_web(args.out, get_city(args.city), args.version)
+    except (ExportError, CityError) as error:
         print(error, file=sys.stderr)
         return 1
     if args.facts:
         _write_json(args.facts, meta)
-    print(f"exported {meta['snapshot']}: {meta['stations']} stations, {meta['edges']} edges")
+    print(
+        f"exported {meta['snapshot']} for {args.city}: "
+        f"{meta['stations']} stations, {meta['edges']} edges"
+    )
     if "delay_date" not in meta:
         print(
             "no delay files: run `python -m ingestion.transform.cascade_experiments` "

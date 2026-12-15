@@ -7,7 +7,7 @@ import polars as pl
 
 from ingestion.transform import cascade_experiments
 from ingestion.transform.cascade_export import export_delays, latest_experiments
-from tests.test_cascade_sweep import DAY, _silver
+from tests.test_cascade_sweep import BOX, DAY, _silver
 
 
 def _experiments(tmp_path: Path, monkeypatch) -> Path:
@@ -26,8 +26,13 @@ def _experiments(tmp_path: Path, monkeypatch) -> Path:
     ).write_parquet(silver / "stations.parquet")
     monkeypatch.setenv("GTFS_S_SILVER_DIR", str(tmp_path / "static"))
     monkeypatch.setenv("GTFS_S_SILVER_CASCADE_DIR", str(tmp_path / "cascade"))
-    assert cascade_experiments.main(["--date", str(DAY), "--hour", "7", "--workers", "1"]) == 0
-    found = latest_experiments(tmp_path / "cascade", "v1")
+    assert (
+        cascade_experiments.main(
+            ["--city", "zurich-v1", "--date", str(DAY), "--hour", "7", "--workers", "1"]
+        )
+        == 0
+    )
+    found = latest_experiments(tmp_path / "cascade" / "zurich-v1", "v1")
     assert found is not None
     return found
 
@@ -36,7 +41,7 @@ def test_the_day_is_written_with_numbers_the_browser_can_index_by(tmp_path, monk
     experiments = _experiments(tmp_path, monkeypatch)
     out = tmp_path / "web"
 
-    assert export_delays(out, tmp_path / "static" / "v1", experiments) == str(DAY)
+    assert export_delays(out, tmp_path / "static" / "v1", experiments, BOX) == str(DAY)
 
     calls = pl.read_parquet(out / "delay_calls.parquet")
     trips = pl.read_parquet(out / "delay_trips.parquet")
@@ -55,7 +60,7 @@ def test_the_day_is_written_with_numbers_the_browser_can_index_by(tmp_path, monk
 def test_the_profiles_come_from_the_experiments(tmp_path, monkeypatch):
     experiments = _experiments(tmp_path, monkeypatch)
 
-    export_delays(tmp_path / "web", tmp_path / "static" / "v1", experiments)
+    export_delays(tmp_path / "web", tmp_path / "static" / "v1", experiments, BOX)
 
     data = json.loads((tmp_path / "web" / "delay.json").read_text())
     profiles = data["profiles"]
