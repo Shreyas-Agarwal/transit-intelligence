@@ -38,6 +38,15 @@ uv run python -m ingestion.transform --version <snapshot>
   day, by station keys and mode: what the Network page draws when a date is picked.
 - `GET /api/vehicles?city=<id>&date=YYYY-MM-DD`: every trip of the city on the road that day, with
   its times at each station.
+- `GET /api/access/<file>`: one of the files `export_access` wrote (`index.json`, `stations.json`,
+  `hexagons_r6.json`, `hexagons_r7.json`, `inequality.json`, `network.json`); nothing else is served.
+  Read from `<web data>/access`.
+- `GET /api/access/origin?station=<idx>`: the places reached from one station within 90 minutes, with
+  the minutes each took, at the dataset's first departure. It asks `access serve`, the Rust routing
+  engine, which the API starts on the first question and keeps; a station takes a few milliseconds
+  once it is running (about 0.3 s for the first, which loads the timetable). The engine is found at
+  `domains/ingestion/extract/target/release/access`, or `ACCESS_BIN`; without it the answer is 503.
+  The published site has no API, so the Access page is not part of it yet.
 
 ## Published data
 

@@ -35,6 +35,15 @@ def silver_root() -> Path:
     return _source_root() / "static"
 
 
+def access_root() -> Path:
+    """The routing engine's inputs and results, a folder for each snapshot; same override as the
+    transform that writes them."""
+    configured = os.environ.get("GTFS_S_SILVER_ACCESS_DIR")
+    if configured:
+        return Path(configured)
+    return _source_root() / "access"
+
+
 def export_root() -> Path:
     """Where the transform's `export_web` wrote the files the map pages read, a folder for each
     city and `cities.json`."""
