@@ -81,10 +81,24 @@ def write_city(root: Path, city: str, version: str, inside: list[str]) -> None:
     ).write_parquet(path / "nodes.parquet")
 
 
+REGION = {"min_lat": 47.3, "max_lat": 47.4, "min_lon": 8.4, "max_lon": 8.6}
+
+
+def write_export(root: Path) -> None:
+    """What `export_web` leaves for the city `gamma`, which is listed before `alpha`."""
+    (root / "gamma").mkdir(parents=True)
+    (root / "gamma" / "nodes.parquet").write_bytes(b"PAR1")
+    (root / "gamma" / "secret.txt").write_text("not a map file")
+    cities = [{"id": "gamma", "name": "Gamma City", "country": "CH", "region": REGION}]
+    (root / "cities.json").write_text(json.dumps({"cities": cities}))
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch) -> TestClient:
     monkeypatch.setenv("GTFS_S_SILVER_DIR", str(tmp_path / "static"))
     monkeypatch.setenv("GTFS_S_SILVER_CITY_DIR", str(tmp_path / "city"))
+    monkeypatch.setenv("GTFS_S_WEB_DATA_DIR", str(tmp_path / "web"))
+    write_export(tmp_path / "web")
     write_timetable(tmp_path / "static", "feed_1")
     write_timetable(tmp_path / "static", "feed_2")
     write_timetable(tmp_path / "static", "feed_0_old_contract", contract="3")
@@ -160,10 +174,11 @@ def test_missing_data_says_what_to_do(tmp_path, monkeypatch):
 
 
 def test_lists_the_cities_and_their_timetables(client):
+    both = ["feed_2", "feed_1"]
     assert client.get("/api/cities").json() == [
-        {"id": "alpha", "timetables": ["feed_2", "feed_1"]},
-        {"id": "delta", "timetables": ["feed_1"]},
-        {"id": "gamma", "timetables": ["feed_2", "feed_1"]},
+        {"id": "gamma", "name": "Gamma City", "region": REGION, "timetables": both},
+        {"id": "alpha", "name": None, "region": None, "timetables": both},
+        {"id": "delta", "name": None, "region": None, "timetables": ["feed_1"]},
     ]
 
 
@@ -190,3 +205,21 @@ def test_a_city_without_a_view_of_the_timetable_says_what_to_run(client):
     response = client.get("/api/vehicles", params={"city": "delta", "date": str(MONDAY)})
     assert response.status_code == 503
     assert "city_view delta --version feed_2" in response.json()["detail"]
+
+
+def test_a_city_serves_its_exported_map_files(client):
+    response = client.get("/api/cities/gamma/files/nodes.parquet")
+    assert (response.status_code, response.content) == (200, b"PAR1")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/cities/gamma/files/secret.txt",  # not a map file
+        "/api/cities/gamma/files/edges.parquet",  # not exported
+        "/api/cities/alpha/files/nodes.parquet",  # a city that was not exported
+        "/api/cities/..%2Fgamma/files/nodes.parquet",
+    ],
+)
+def test_nothing_else_is_served(client, path):
+    assert client.get(path).status_code == 404

@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from . import silver
@@ -26,8 +27,18 @@ class TimetableInfo(BaseModel):
     last_date: dt.date
 
 
+class Region(BaseModel):
+    min_lat: float
+    max_lat: float
+    min_lon: float
+    max_lon: float
+
+
 class CityInfo(BaseModel):
     id: str
+    # Set when the city's map files were exported (`export_web`): what the map pages need.
+    name: str | None
+    region: Region | None
     # The timetables that have a view of this city.
     timetables: list[str]
 
@@ -88,12 +99,52 @@ def list_timetables() -> list[TimetableInfo]:
 
 @app.get("/api/cities")
 def list_cities() -> list[CityInfo]:
-    """The cities that can be asked for, with the timetables each has a view of."""
+    """The cities that can be asked for, with the timetables each has a view of. Cities with
+    exported map files come first, in the order of the export."""
     found: dict[str, list[str]] = {}
     for timetable in silver.timetables():
         for city in silver.cities(timetable):
             found.setdefault(city, []).append(timetable.version)
-    return [CityInfo(id=city, timetables=found[city]) for city in sorted(found)]
+    exported = silver.exported_cities()
+    ordered = [c for c in exported if c in found] + sorted(c for c in found if c not in exported)
+    return [
+        CityInfo(
+            id=city,
+            name=exported[city].name if city in exported else None,
+            region=Region(**exported[city].region) if city in exported else None,
+            timetables=found[city],
+        )
+        for city in ordered
+    ]
+
+
+# What `export_web` writes for a city, and nothing else is served.
+MAP_FILES = frozenset(
+    {
+        "meta.json",
+        "nodes.parquet",
+        "edges.parquet",
+        "weights.parquet",
+        "walks.parquet",
+        "contexts.parquet",
+        "cuts.parquet",
+        "delay.json",
+        "delay_calls.parquet",
+        "delay_trips.parquet",
+        "delay_stations.parquet",
+    }
+)
+
+
+@app.get("/api/cities/{city}/files/{name}")
+def city_file(city: str, name: str) -> FileResponse:
+    """One of the map files `export_web` wrote for a city."""
+    if city not in silver.exported_cities() or name not in MAP_FILES:
+        raise HTTPException(404, f"No file {name} for {city}; run export_web")
+    path = silver.export_root() / city / name
+    if not path.is_file():
+        raise HTTPException(404, f"No file {name} for {city}; run export_web")
+    return FileResponse(path)
 
 
 def _inside(timetable: Timetable, city: str) -> frozenset[str]:

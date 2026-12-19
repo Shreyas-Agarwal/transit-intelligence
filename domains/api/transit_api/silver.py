@@ -35,6 +35,15 @@ def silver_root() -> Path:
     return _source_root() / "static"
 
 
+def export_root() -> Path:
+    """Where the transform's `export_web` wrote the files the map pages read, a folder for each
+    city and `cities.json`."""
+    configured = os.environ.get("GTFS_S_WEB_DATA_DIR")
+    if configured:
+        return Path(configured)
+    return Path(__file__).resolve().parents[2] / "web" / "static" / "data"
+
+
 def city_root() -> Path:
     """The directory that holds a folder for each city's views, as the transform writes them."""
     configured = os.environ.get("GTFS_S_SILVER_CITY_DIR")
@@ -232,3 +241,18 @@ def operators(timetable: Timetable) -> dict[str, str]:
         return {}
     rows = pl.read_parquet(path, columns=["agency_id", "agency_name"]).iter_rows()
     return {agency: name for agency, name in rows if name}
+
+
+@dataclass(frozen=True)
+class Exported:
+    name: str
+    region: dict[str, float]
+
+
+def exported_cities() -> dict[str, Exported]:
+    """The cities whose map files were exported, by id, in the order of the export."""
+    try:
+        listed = json.loads((export_root() / "cities.json").read_text())["cities"]
+        return {c["id"]: Exported(c["name"], c["region"]) for c in listed}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
