@@ -23,7 +23,7 @@ from starlette.types import Message, Scope
 
 from .main import app
 
-FORMAT = 1
+FORMAT = 2
 MAX_MB = 70.0
 
 
@@ -45,19 +45,20 @@ class Pair(BaseModel):
     def query(self) -> dict[str, str]:
         return self.model_dump(mode="json", exclude_none=True, exclude={"label"})
 
-    def path(self) -> str:
+    def path(self, city: str) -> str:
         def side(date: dt.date, timetable: str | None) -> str:
             return f"{date}@{timetable}" if timetable else f"{date}"
 
         old = side(self.old, self.old_timetable)
-        return f"compare/{old}__{side(self.new, self.new_timetable)}.json"
+        return f"{city}/compare/{old}__{side(self.new, self.new_timetable)}.json"
 
 
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    # A city id, as `/api/cities` lists them.
-    city: str
+    # City ids, as `/api/cities` lists them. The first is the site's default. Each city has the
+    # same dates and pairs, which every one of them must have a view of.
+    cities: list[str]
     dates: list[dt.date]
     pairs: list[Pair]
     # Shown beside a date on the site.
@@ -106,22 +107,36 @@ def _compact(value: object) -> bytes:
 
 def build(config: Config) -> dict[str, bytes]:
     """Every file of the data set, by its path under the output directory."""
-    files: dict[str, bytes] = {}
-    for date in sorted(set(config.dates)):
-        files[f"run/{date}.json"] = request(
-            "/api/vehicles", {"city": config.city, "date": str(date)}
-        )
-
+    if len(set(config.cities)) != len(config.cities) or not config.cities:
+        raise PublishError("Cities must be listed once each, and there must be one")
     dates = {str(date) for date in config.dates}
     labels = {str(date): label for date, label in config.labels.items()}
     if unlisted := sorted(labels.keys() - dates):
         raise PublishError(f"Labels for dates that are not listed: {', '.join(unlisted)}")
 
-    # In the configured order: the site opens on the first pair.
-    for pair in config.pairs:
-        if pair.path() in files:
-            raise PublishError(f"A pair is listed twice: {pair.path()}")
-        files[pair.path()] = request("/api/compare", {"city": config.city, **pair.query()})
+    files: dict[str, bytes] = {}
+    cities = []
+    for city in config.cities:
+        for date in sorted(set(config.dates)):
+            files[f"{city}/run/{date}.json"] = request(
+                "/api/vehicles", {"city": city, "date": str(date)}
+            )
+        # In the configured order: the site opens on the first pair.
+        for pair in config.pairs:
+            if pair.path(city) in files:
+                raise PublishError(f"A pair is listed twice: {pair.path(city)}")
+            files[pair.path(city)] = request("/api/compare", {"city": city, **pair.query()})
+        cities.append(
+            {
+                "id": city,
+                "dates": sorted(dates),
+                "labels": labels,
+                "pairs": [
+                    {**pair.model_dump(mode="json", exclude_none=True), "file": pair.path(city)}
+                    for pair in config.pairs
+                ],
+            }
+        )
 
     listed = {
         path: {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
@@ -130,13 +145,7 @@ def build(config: Config) -> dict[str, bytes]:
     files["index.json"] = _compact(
         {
             "format": FORMAT,
-            "city": config.city,
-            "dates": sorted(dates),
-            "labels": labels,
-            "pairs": [
-                {**pair.model_dump(mode="json", exclude_none=True), "file": pair.path()}
-                for pair in config.pairs
-            ],
+            "cities": cities,
             "timetables": json.loads(request("/api/timetables")),
             "files": listed,
             "hash": hashlib.sha256(_compact(listed)).hexdigest(),
@@ -154,11 +163,21 @@ def size_table(files: dict[str, bytes]) -> str:
     return "\n".join(lines)
 
 
+def _earlier_folders(out: Path) -> set[str]:
+    """The folders an earlier export wrote: its cities, or the `run` and `compare` of format 1."""
+    try:
+        index = json.loads((out / "index.json").read_bytes())
+        return {city["id"] for city in index["cities"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"run", "compare"}
+
+
 def write(files: dict[str, bytes], out: Path) -> None:
     """Replaces what an earlier export left, and nothing else."""
     if out.is_dir() and any(out.iterdir()) and not (out / "index.json").is_file():
         raise PublishError(f"{out} holds something other than an export; not touching it")
-    for folder in ("run", "compare"):
+    now = {path.split("/")[0] for path in files if "/" in path}
+    for folder in _earlier_folders(out) | now:
         shutil.rmtree(out / folder, ignore_errors=True)
     for path, body in files.items():
         target = out / path
