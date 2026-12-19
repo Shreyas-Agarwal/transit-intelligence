@@ -16,7 +16,7 @@ from .conftest import write_snapshot
 VERSION = "gtfs_fp2026_20260805"
 TUESDAY = dt.date(2026, 8, 4)
 
-STOPS = {"A": (47.00, 8.00), "B": (47.05, 8.05), "C": (47.10, 8.10)}
+STOPS = {"A": (47.00, 8.00), "B": (47.05, 8.05), "C": (47.10, 8.10), "D": (48.86, 2.35)}  # D: Paris
 # trip: (route, service, [(stop, arrival, departure)])
 TRIPS = {
     # runs every weekday: in Tuesday's timetable as it is
@@ -61,6 +61,8 @@ TRIPS = {
     ),
     # A lift: one template run, repeated every 2 minutes from 10:00 up to (not including) 10:10
     "LIFT": ("R1", "WEEK", [("A", "10:00:00", "10:00:00"), ("B", "10:05:00", "10:05:00")]),
+    # A trip abroad: its far end is a station but not a destination
+    "ABROAD": ("R1", "WEEK", [("A", "14:00:00", "14:00:00"), ("D", "20:00:00", "20:00:00")]),
     # Wednesday at midday: too late to matter
     "NOON": (
         "R1",
@@ -154,7 +156,9 @@ def bundle(bronze_root, silver_root, graph_root, tmp_path, monkeypatch):
 
 
 def _trips(folder) -> dict[str, tuple[list[int], list[int]]]:
-    frame = pl.read_parquet(folder / "trips.parquet").filter(pl.col("trip_id") != "LIFT")
+    frame = pl.read_parquet(folder / "trips.parquet").filter(
+        ~pl.col("trip_id").is_in(["LIFT", "ABROAD"])
+    )
     return {
         row["trip_id"]: (row["arrival_secs"], row["departure_secs"])
         for row in frame.iter_rows(named=True)
@@ -199,10 +203,10 @@ def test_stations_routes_and_transfers_are_flat_and_indexed(bundle):
     assert stations["station_id"].to_list() == sorted(stations["station_id"].to_list())
     routes = pl.read_parquet(bundle / "routes.parquet")
     assert max(routes["station_idx"].to_list()) < stations.height
-    assert sorted(routes.group_by("route_key").len()["len"].to_list()) == [2, 3]
+    assert sorted(routes.group_by("route_key").len()["len"].to_list()) == [2, 2, 3]
     meta = json.loads((bundle / "meta.json").read_text())
     assert meta["date"] == "2026-08-04"
-    assert meta["trips"] == 8
+    assert meta["trips"] == 9
     assert "rail" in meta["modes"]
     assert set(pl.read_parquet(bundle / "trips.parquet")["mode"].unique()) <= set(
         range(len(meta["modes"]))
@@ -217,3 +221,10 @@ def test_a_frequency_template_runs_at_every_headway_until_the_end_time(bundle):
     assert {
         a[1] - d[0] for a, d in zip(lift["arrival_secs"], lift["departure_secs"], strict=True)
     } == {300}
+
+
+def test_only_places_in_switzerland_count_as_destinations(bundle):
+    stations = pl.read_parquet(bundle / "stations.parquet")
+    flags = dict(zip(stations["station_id"], stations["dest"], strict=True))
+    assert flags["D"] is False, "Paris is not a destination"
+    assert flags["A"] and flags["B"] and flags["C"]
