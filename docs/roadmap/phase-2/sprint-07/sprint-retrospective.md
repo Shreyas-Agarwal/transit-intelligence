@@ -48,7 +48,7 @@ The second discovery was a limit, not a bug: the single-point-of-failure search 
 
 ## Follow-Up Actions
 
-* Merge the Objective 5 PR; then delete contract 3 Silver, which the parity report now covers.
+* Merge the Objective 5 PR. Contract 3 Silver is already deleted; the old top-level `cascade`, `compare` and `diagnostics` folders can follow.
 * Decide how the published site deploys with several cities: fewer dates per city, a compact vehicle format (ADR 0020), or only some cities.
 * Reprocess the earlier publications onto contract 4 (about 350 MB of Silver each) so the comparisons between publications return.
 * Amend the sprint specs so out-of-scope lists match what was built, in the same commit as the decision.

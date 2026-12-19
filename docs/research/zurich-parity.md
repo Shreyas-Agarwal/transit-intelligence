@@ -2,7 +2,7 @@
 
 Snapshot `gtfs_fp2026_20261210`. This is the parity check of [Sprint 07](../roadmap/phase-2/sprint-07/sprint-spec.md), Objective 5: the `zurich-v1` city view ([ADR 0023](../architecture/adr/0023-city-list-and-city-view.md), contract 4, the box of `v1.0.0`) against the output of `v1.0.0` (contract 3, the Zürich subset). It follows the early look in [zurich-city-view.md](zurich-city-view.md).
 
-Run `tools/parity_zurich_v1.py` from the repository root. Keys are hashes that differ between the contracts, so everything is joined on station ids and mode.
+Run `tools/parity_zurich_v1.py` from the repository root. Contract 3 Silver, which it reads, was deleted on 19/12/2026 after this report was written, so it cannot be run again. Keys are hashes that differ between the contracts, so everything is joined on station ids and mode.
 
 **Result.** Stations, edges and trips per day match, and so does the API's day of trips. Edge weights match on every edge that touches an inside station, and differ on 846 edges between two stations outside the box, where `v1.0.0` was wrong. Four stations change from inside to boundary. Both differences are explained below, and the second also accounts for 28 trips of the API's day.
 
@@ -48,4 +48,4 @@ The API now reads a city through patterns ([ADR 0019](../architecture/adr/0019-c
 
 ## Conclusion
 
-The view reproduces the `v1.0.0` Zürich network. Every difference is one of the two above, and neither is a fault of the view. The contract 3 Silver kept for this check can be deleted once the closure report cites this.
+The view reproduces the `v1.0.0` Zürich network. Every difference is one of the two above, and neither is a fault of the view. The contract 3 Silver kept for this check has been deleted.

@@ -73,8 +73,8 @@ Replace the Zürich subset with a national, region-free Silver layer, and get to
 ## Not Done, and Carried Forward
 
 * **The published site.** Its data for seven cities and seven dates would be about 140 MB (five cities measured at 103 MB), over the 70 MB limit of [ADR 0020](../../../architecture/adr/0020-static-published-dataset.md). The three comparisons between older publications were dropped from `published.config.json`, as only the 10/12 snapshot is on contract 4 in Silver.
+* **Contract 3 Silver** (`data/silver/static` and `graph`, 306 MB) was deleted on 19/12/2026, after the parity check. The older top-level `cascade`, `compare` and `diagnostics` folders are from before the source namespace and were left.
 * **Older publications on contract 4.** The eight earlier snapshots still need reprocessing (about 350 MB of Silver each).
-* **Deleting contract 3 Silver.** It was kept for the parity check; this report cites the check, so it can go.
 * **The country's analysis and delays**, and a delay sweep for the country, are Sprint 08.
 * **Not fully seen in a browser:** the arrows and city switching on the Delays page were built and tested but not looked at by the author.
 
