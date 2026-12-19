@@ -397,7 +397,7 @@ A phase folder is created when its first sprint is planned.
 
 ## Current Active Development Focus
 
-Phase 1 is closed and Phase 2 has started with [Sprint 07](phase-2/sprint-07/sprint-spec.md). Current work is focused on:
+Phase 1 is closed. Phase 2's [Sprint 07](phase-2/sprint-07/sprint-spec.md) is done and [Sprint 08](phase-2/sprint-08/sprint-spec.md) plans national reachability and temporal connectivity. Work so far focused on:
 
 - rebaselining the plan and the system for national scale ([December 2026 rebaseline](rebaseline-2026-12.md))
 - national, region-free Silver within the 3 GB memory budget
