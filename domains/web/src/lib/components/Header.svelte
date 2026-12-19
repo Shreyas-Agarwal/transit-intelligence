@@ -2,13 +2,14 @@
 	import { onMount } from 'svelte';
 
 	import { city, ensureCity, switchCity } from '#lib/city.svelte.ts';
+	import { isPublished } from '#lib/data/api.ts';
 	import { toggleTheme } from '#lib/theme.ts';
 
 	// `compact` is the map pages' bar: the full width, and lower, to leave the map room.
 	let {
 		compact = false,
 		current
-	}: { compact?: boolean; current?: 'network' | 'analysis' | 'delays' } = $props();
+	}: { compact?: boolean; current?: 'network' | 'analysis' | 'delays' | 'access' } = $props();
 	// A failure shows on the page's own data; the selector then simply stays out.
 	onMount(() => void ensureCity().catch(() => {}));
 </script>
@@ -32,7 +33,7 @@
 				/>
 			</svg>
 			<span class="name">Transit Intelligence</span>
-			{#if compact && city.name}<span class="caps">{city.name}</span>{/if}
+			{#if compact && city.name && current !== 'access'}<span class="caps">{city.name}</span>{/if}
 		</a>
 		<nav>
 			<a class="lnk" href="/network" aria-current={current === 'network' ? 'page' : undefined}>
@@ -43,6 +44,12 @@
 					Analysis
 				</a>
 			{/if}
+			<!-- Its data comes from the API; the published site does not carry it yet. -->
+			{#if !isPublished()}
+				<a class="lnk" href="/access" aria-current={current === 'access' ? 'page' : undefined}>
+					Access
+				</a>
+			{/if}
 			{#if city.delays}
 				<a class="lnk" href="/delays" aria-current={current === 'delays' ? 'page' : undefined}>
 					Delays
@@ -50,7 +57,7 @@
 			{/if}
 		</nav>
 		<div class="side">
-			{#if city.cities.length > 1}
+			{#if city.cities.length > 1 && current !== 'access'}
 				<select
 					class="city"
 					aria-label="City"

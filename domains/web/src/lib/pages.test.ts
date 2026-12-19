@@ -7,7 +7,7 @@ import { headTags, PAGES, SITE_URL } from './pages.ts';
 describe('pages', () => {
 	it('lists every page in the sitemap', () => {
 		const listed = [...sitemap.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
-		expect(listed).toEqual(PAGES.map((p) => `${SITE_URL}${p.path}`));
+		expect(listed).toEqual(PAGES.filter((p) => !p.api).map((p) => `${SITE_URL}${p.path}`));
 	});
 
 	it('points robots at the sitemap', () => {
