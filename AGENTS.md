@@ -48,3 +48,4 @@ AI agents must consult the following documents before implementing significant c
 - docs/ai/skills/\*
 - docs/ai/harnesses/\*
 - docs/ai/context/\*
+- Private planning notes (research direction, possible Phase 3 changes, parked ideas): https://github.com/Shreyas-Agarwal/transit-intelligence-notes. The repo is private; if it cannot be opened, carry on without it and do not guess its contents. Check it before roadmap or sprint planning. Nothing in it is committed scope until it appears in a sprint spec here.
