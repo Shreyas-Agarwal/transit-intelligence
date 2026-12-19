@@ -85,10 +85,28 @@ def test_the_quoted_holds_come_from_the_delay_profiles(tmp_path):
     }
 
 
-def test_facts_file_matches_the_exported_metadata(graph, tmp_path):
+def test_each_city_has_its_folder_and_the_facts_are_listed_by_city(graph, tmp_path):
     facts = tmp_path / "facts.json"
-    assert main(["zurich-v1", "--out", str(tmp_path / "web"), "--facts", str(facts)]) == 0
-    assert facts.read_text() == (tmp_path / "web" / "meta.json").read_text()
+    out = tmp_path / "web"
+    assert main(["zurich-v1", "--out", str(out), "--facts", str(facts)]) == 0
+    meta = json.loads((out / "zurich-v1" / "meta.json").read_text())
+    assert json.loads(facts.read_text()) == {"zurich-v1": meta}
+    assert json.loads((out / "cities.json").read_text()) == {
+        "cities": [
+            {
+                "id": "zurich-v1",
+                "name": CITY.name,
+                "country": "CH",
+                "region": meta["region"],
+            }
+        ]
+    }
+
+
+def test_a_city_listed_twice_is_refused(graph, tmp_path, capsys):
+    assert main(["zurich-v1", "zurich-v1", "--out", str(tmp_path / "web")]) == 1
+    assert "twice" in capsys.readouterr().err
+    assert not (tmp_path / "web").exists()
 
 
 def test_an_outdated_snapshot_is_not_exported(graph, tmp_path):

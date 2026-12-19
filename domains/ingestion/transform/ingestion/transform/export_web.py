@@ -1,14 +1,16 @@
 """Browser-ready export of a graph snapshot for `domains/web` (ADR 0012).
 
-`python -m ingestion.transform.export_web CITY --out DIR [--version V] [--facts FILE]`
+`python -m ingestion.transform.export_web CITY [CITY ...] --out DIR [--version V] [--facts FILE]`
 
-Writes only what the site reads: `nodes.parquet`, `edges.parquet` (with each
+Writes a folder `DIR/<city id>` for each city, and `DIR/cities.json`, the list the site's city
+selector reads, in the order given (the first is the site's default). Each folder holds only what
+the site reads: `nodes.parquet`, `edges.parquet` (with each
 line's coordinates), `weights.parquet` and `meta.json`, and for the analysis
 page `walks.parquet`, `contexts.parquet` and `cuts.parquet` (`resilience.py`). The delay
 page's files (`cascade_export.py`) are written too once `cascade_experiments` has
 run for the snapshot. `--facts` writes the
-same metadata, with the few findings the home page quotes, to a second file,
-which that page is built from.
+same metadata of every city, with the few findings the home page quotes, to a second file,
+by city id, which that page is built from.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
 
@@ -143,34 +146,51 @@ def export_web(out: Path, city: City, version: str | None = None) -> dict[str, o
     return meta
 
 
-def _write_json(path: Path, data: dict[str, object]) -> None:
+def _write_json(path: Path, data: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m ingestion.transform.export_web")
-    parser.add_argument("city", help="a city id from cities.toml")
+    parser.add_argument("cities", nargs="+", metavar="city", help="city ids from cities.toml")
     parser.add_argument("--out", type=Path, required=True, help="directory for the browser files")
     parser.add_argument("--version", help="graph snapshot to export (default: latest)")
     parser.add_argument("--facts", type=Path, help="also write the metadata to this file")
     args = parser.parse_args(argv)
+    if len(set(args.cities)) != len(args.cities):
+        print("a city is listed twice", file=sys.stderr)
+        return 1
+    metas: dict[str, dict[str, object]] = {}
+    listed: list[dict[str, object]] = []
     try:
-        meta = export_web(args.out, get_city(args.city), args.version)
+        for city_id in args.cities:
+            city = get_city(city_id)
+            metas[city_id] = export_web(args.out / city_id, city, args.version)
+            listed.append(
+                {
+                    "id": city.id,
+                    "name": city.name,
+                    "country": city.country,
+                    "region": metas[city_id]["region"],
+                }
+            )
+            print(
+                f"exported {metas[city_id]['snapshot']} for {city_id}: "
+                f"{metas[city_id]['stations']} stations, {metas[city_id]['edges']} edges"
+            )
+            if "delay_date" not in metas[city_id]:
+                print(
+                    f"no delay files for {city_id}: run "
+                    f"`python -m ingestion.transform.cascade_experiments {city_id}` "
+                    "for this snapshot, then export again"
+                )
     except (ExportError, CityError) as error:
         print(error, file=sys.stderr)
         return 1
+    _write_json(args.out / "cities.json", {"cities": listed})
     if args.facts:
-        _write_json(args.facts, meta)
-    print(
-        f"exported {meta['snapshot']} for {args.city}: "
-        f"{meta['stations']} stations, {meta['edges']} edges"
-    )
-    if "delay_date" not in meta:
-        print(
-            "no delay files: run `python -m ingestion.transform.cascade_experiments` "
-            "for this snapshot, then export again"
-        )
+        _write_json(args.facts, metas)
     return 0
 
 
