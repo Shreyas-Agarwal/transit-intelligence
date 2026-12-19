@@ -39,6 +39,8 @@ class CityInfo(BaseModel):
     # Set when the city's map files were exported (`export_web`): what the map pages need.
     name: str | None
     region: Region | None
+    analysis: bool
+    delays: bool
     # The timetables that have a view of this city.
     timetables: list[str]
 
@@ -112,6 +114,8 @@ def list_cities() -> list[CityInfo]:
             id=city,
             name=exported[city].name if city in exported else None,
             region=Region(**exported[city].region) if city in exported else None,
+            analysis=city in exported and exported[city].analysis,
+            delays=city in exported and exported[city].delays,
             timetables=found[city],
         )
         for city in ordered

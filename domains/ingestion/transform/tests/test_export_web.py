@@ -98,6 +98,8 @@ def test_each_city_has_its_folder_and_the_facts_are_listed_by_city(graph, tmp_pa
                 "name": CITY.name,
                 "country": "CH",
                 "region": meta["region"],
+                "analysis": True,
+                "delays": False,
             }
         ]
     }
@@ -144,3 +146,18 @@ def test_no_snapshot_is_reported(tmp_path, monkeypatch):
     monkeypatch.setenv("GTFS_S_SILVER_GRAPH_DIR", str(tmp_path / "none"))
     with pytest.raises(ExportError, match="run the transform first"):
         export_web(tmp_path / "web", CITY)
+
+
+def test_a_map_only_export_has_no_analysis_or_delay_files(graph, tmp_path):
+    out = tmp_path / "web"
+    assert main(["zurich-v1", "--map-only", "zurich-v1", "--out", str(out)]) == 0
+    assert sorted(p.name for p in (out / "zurich-v1").iterdir()) == [
+        "edges.parquet",
+        "meta.json",
+        "nodes.parquet",
+        "weights.parquet",
+    ]
+    meta = json.loads((out / "zurich-v1" / "meta.json").read_text())
+    assert (meta["analysis"], meta["delays"], "weak_points" in meta) == (False, False, False)
+    (listed,) = json.loads((out / "cities.json").read_text())["cities"]
+    assert (listed["analysis"], listed["delays"]) == (False, False)

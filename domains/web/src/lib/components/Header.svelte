@@ -38,12 +38,16 @@
 			<a class="lnk" href="/network" aria-current={current === 'network' ? 'page' : undefined}>
 				Network
 			</a>
-			<a class="lnk" href="/analysis" aria-current={current === 'analysis' ? 'page' : undefined}>
-				Analysis
-			</a>
-			<a class="lnk" href="/delays" aria-current={current === 'delays' ? 'page' : undefined}>
-				Delays
-			</a>
+			{#if city.analysis}
+				<a class="lnk" href="/analysis" aria-current={current === 'analysis' ? 'page' : undefined}>
+					Analysis
+				</a>
+			{/if}
+			{#if city.delays}
+				<a class="lnk" href="/delays" aria-current={current === 'delays' ? 'page' : undefined}>
+					Delays
+				</a>
+			{/if}
 		</nav>
 		<div class="side">
 			{#if city.cities.length > 1}

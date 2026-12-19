@@ -5,7 +5,13 @@ import { fetchCities, pickCity, type CityEntry } from './data/cities';
 
 const KEY = 'city';
 
-export const city = $state({ id: '', name: '', cities: [] as CityEntry[] });
+export const city = $state({
+	id: '',
+	name: '',
+	analysis: true,
+	delays: true,
+	cities: [] as CityEntry[]
+});
 
 let loading: Promise<CityEntry> | undefined;
 
@@ -21,6 +27,8 @@ export function ensureCity(): Promise<CityEntry> {
 			city.cities = cities;
 			city.id = chosen.id;
 			city.name = chosen.name;
+			city.analysis = chosen.analysis;
+			city.delays = chosen.delays;
 			return chosen;
 		})
 		.catch((error: unknown) => {

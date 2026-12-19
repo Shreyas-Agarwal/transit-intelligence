@@ -247,12 +247,17 @@ def operators(timetable: Timetable) -> dict[str, str]:
 class Exported:
     name: str
     region: dict[str, float]
+    # Whether the files of the analysis page, and of the delay page, were exported too.
+    analysis: bool
+    delays: bool
 
 
 def exported_cities() -> dict[str, Exported]:
     """The cities whose map files were exported, by id, in the order of the export."""
     try:
         listed = json.loads((export_root() / "cities.json").read_text())["cities"]
-        return {c["id"]: Exported(c["name"], c["region"]) for c in listed}
+        return {
+            c["id"]: Exported(c["name"], c["region"], c["analysis"], c["delays"]) for c in listed
+        }
     except (OSError, ValueError, KeyError, TypeError):
         return {}

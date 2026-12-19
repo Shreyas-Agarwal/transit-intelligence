@@ -15,7 +15,7 @@
 	const repo = 'https://github.com/Shreyas-Agarwal/transit-intelligence/blob/main/docs';
 	const weak = $derived(facts.weak_points);
 	const holds = $derived(facts.holds);
-	const holdHour = $derived(`${String(holds.hour).padStart(2, '0')}:00`);
+	const holdHour = $derived(holds ? `${String(holds.hour).padStart(2, '0')}:00` : '');
 
 	let hero: HeroNetwork;
 	let paused = $state(false);
@@ -618,50 +618,55 @@
 		</div>
 	</section>
 
-	<Finding
-		id="weak-points"
-		label="03 — Weak points"
-		heading="One closure, and stations are cut off."
-		href="/analysis"
-		action="analysis"
-		method="How weak points are found"
-		methodHref="{repo}/design/network-resilience.md"
-		figures={[
-			{
-				value: count(weak.stations_cut),
-				text: `of ${count(weak.stations)} stations are single points of failure: close one and others lose their connection to the rest.`
-			}
-		]}
-		note="Weekdays, all day, counting walks up to {weak.walk_m} m. The {count(
-			weak.stations
-		)} stations are the largest connected part of the {count(facts.stations)}."
-	>
-		<p>
-			Close a station or a link and see who is cut off, and what the closure does to other journeys.
-		</p>
-	</Finding>
+	{#if weak}
+		<Finding
+			id="weak-points"
+			label="03 — Weak points"
+			heading="One closure, and stations are cut off."
+			href="/analysis"
+			action="analysis"
+			method="How weak points are found"
+			methodHref="{repo}/design/network-resilience.md"
+			figures={[
+				{
+					value: count(weak.stations_cut),
+					text: `of ${count(weak.stations)} stations are single points of failure: close one and others lose their connection to the rest.`
+				}
+			]}
+			note="Weekdays, all day, counting walks up to {weak.walk_m} m. The {count(
+				weak.stations
+			)} stations are the largest connected part of the {count(facts.stations)}."
+		>
+			<p>
+				Close a station or a link and see who is cut off, and what the closure does to other
+				journeys.
+			</p>
+		</Finding>
+	{/if}
 
-	<Finding
-		id="delays"
-		label="04 — Delays"
-		heading="Hold one vehicle. Watch who waits."
-		href="/delays"
-		action="simulation"
-		method="How delays spread"
-		methodHref="{repo}/design/delay-cascade.md"
-		figures={holds.reaching_nobody.map((hold) => ({
-			value: `${Math.round(hold.share * 100)}%`,
-			text: `of ${hold.minutes}-minute holds make no other trip late.`
-		}))}
-		note="Simulated on the timetable of {formatDate(
-			facts.delay_date
-		)}, holds starting in the hour from {holdHour}. Compare places and times with it; do not predict minutes."
-	>
-		<p>
-			Hold a tram or bus at any stop and the simulation follows which other trips it makes late, and
-			for how long.
-		</p>
-	</Finding>
+	{#if holds && facts.delay_date}
+		<Finding
+			id="delays"
+			label="04 — Delays"
+			heading="Hold one vehicle. Watch who waits."
+			href="/delays"
+			action="simulation"
+			method="How delays spread"
+			methodHref="{repo}/design/delay-cascade.md"
+			figures={holds.reaching_nobody.map((hold) => ({
+				value: `${Math.round(hold.share * 100)}%`,
+				text: `of ${hold.minutes}-minute holds make no other trip late.`
+			}))}
+			note="Simulated on the timetable of {formatDate(
+				facts.delay_date
+			)}, holds starting in the hour from {holdHour}. Compare places and times with it; do not predict minutes."
+		>
+			<p>
+				Hold a tram or bus at any stop and the simulation follows which other trips it makes late,
+				and for how long.
+			</p>
+		</Finding>
+	{/if}
 
 	<section id="next" style="background:var(--band);padding:0 0 clamp(64px,8vw,120px)">
 		<div

@@ -42,7 +42,7 @@ beforeAll(async () => {
 	]) {
 		await add(file, 10, file.endsWith('.html') ? '<h1>' : '');
 	}
-	await put('data/cities.json', '{"cities":[{"id":"bern"}]}');
+	await put('data/cities.json', '{"cities":[{"id":"bern","analysis":true,"delays":true}]}');
 });
 afterAll(() => rm(root, { recursive: true }));
 
@@ -57,6 +57,15 @@ describe('check', () => {
 		await put('data/published/index.json', '{"cities":[{"id":"bern"}]}');
 		await rm(join(root, 'data/bern/cuts.parquet'));
 		await expect(check(root)).rejects.toThrow('data/bern/cuts.parquet');
+		await add('data/bern/cuts.parquet', 10);
+	});
+
+	it('asks only for the map of a city exported without analysis or delays', async () => {
+		await put('data/cities.json', '{"cities":[{"id":"bern","analysis":false,"delays":false}]}');
+		await rm(join(root, 'data/bern/cuts.parquet'));
+		await put('data/published/index.json', '{"cities":[{"id":"bern"}]}');
+		await check(root);
+		await put('data/cities.json', '{"cities":[{"id":"bern","analysis":true,"delays":true}]}');
 		await add('data/bern/cuts.parquet', 10);
 	});
 

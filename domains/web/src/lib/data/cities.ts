@@ -12,12 +12,17 @@ export interface CityEntry {
 	id: string;
 	name: string;
 	region: Region;
+	/** Whether the analysis page, and the delay page, have their files for this city. */
+	analysis: boolean;
+	delays: boolean;
 }
 
 interface Listed {
 	id: string;
 	name: string | null;
 	region: Region | null;
+	analysis: boolean;
+	delays: boolean;
 }
 
 /** The folder of a city's map files: served by the API, or, in a static build, as files. */
@@ -38,7 +43,13 @@ export async function fetchCities(): Promise<CityEntry[]> {
 		c.name && c.region ? [{ ...c, name: c.name, region: c.region }] : []
 	);
 	if (!cities.length) throw new Error('No city has its map files exported yet.');
-	return cities.map(({ id, name, region }) => ({ id, name, region }));
+	return cities.map(({ id, name, region, analysis, delays }) => ({
+		id,
+		name,
+		region,
+		analysis,
+		delays
+	}));
 }
 
 /** The city to open: the one in the address, else the last one chosen, else the first. */

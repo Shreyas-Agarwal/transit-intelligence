@@ -10,9 +10,11 @@ export interface Facts {
 	static_snapshots: number;
 	first_snapshot: string;
 	last_snapshot: string;
-	weak_points: { walk_m: number; stations_cut: number; stations: number };
-	delay_date: string;
-	holds: { hour: number; reaching_nobody: { minutes: number; share: number }[] };
+	/** Only for a city with its analysis exported. */
+	weak_points?: { walk_m: number; stations_cut: number; stations: number };
+	/** Only for a city with its delay simulation exported. */
+	delay_date?: string;
+	holds?: { hour: number; reaching_nobody: { minutes: number; share: number }[] };
 }
 
 const byCity: Record<string, Facts> = all;

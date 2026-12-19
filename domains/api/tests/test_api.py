@@ -89,7 +89,16 @@ def write_export(root: Path) -> None:
     (root / "gamma").mkdir(parents=True)
     (root / "gamma" / "nodes.parquet").write_bytes(b"PAR1")
     (root / "gamma" / "secret.txt").write_text("not a map file")
-    cities = [{"id": "gamma", "name": "Gamma City", "country": "CH", "region": REGION}]
+    cities = [
+        {
+            "id": "gamma",
+            "name": "Gamma City",
+            "country": "CH",
+            "region": REGION,
+            "analysis": True,
+            "delays": False,
+        }
+    ]
     (root / "cities.json").write_text(json.dumps({"cities": cities}))
 
 
@@ -176,9 +185,30 @@ def test_missing_data_says_what_to_do(tmp_path, monkeypatch):
 def test_lists_the_cities_and_their_timetables(client):
     both = ["feed_2", "feed_1"]
     assert client.get("/api/cities").json() == [
-        {"id": "gamma", "name": "Gamma City", "region": REGION, "timetables": both},
-        {"id": "alpha", "name": None, "region": None, "timetables": both},
-        {"id": "delta", "name": None, "region": None, "timetables": ["feed_1"]},
+        {
+            "id": "gamma",
+            "name": "Gamma City",
+            "region": REGION,
+            "analysis": True,
+            "delays": False,
+            "timetables": both,
+        },
+        {
+            "id": "alpha",
+            "name": None,
+            "region": None,
+            "analysis": False,
+            "delays": False,
+            "timetables": both,
+        },
+        {
+            "id": "delta",
+            "name": None,
+            "region": None,
+            "analysis": False,
+            "delays": False,
+            "timetables": ["feed_1"],
+        },
     ]
 
 
