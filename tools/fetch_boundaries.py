@@ -1,7 +1,8 @@
 """Fetches municipality polygons from swisstopo's swissBOUNDARIES3D into `boundaries/`.
 
-`python tools/fetch_boundaries.py 261 351 ...` (BFS municipality numbers), or `country` for
-the whole of Switzerland.
+`python tools/fetch_boundaries.py 261 351 ...` (BFS municipality numbers), `country` for
+the whole of Switzerland, or `cantons` for the 26 cantons (`canton-<abbreviation>.geojson`,
+simplified to about 200 m, with the canton number, abbreviation and name).
 
 One GeoJSON file per municipality, WGS84, named `municipality-<bfs>.geojson`, kept in version
 control so a run never needs the network. The country is `country-ch.geojson`, simplified to
@@ -25,8 +26,14 @@ COUNTRY_API = (
     "https://api3.geo.admin.ch/rest/services/api/MapServer/"
     "ch.swisstopo.swissboundaries3d-land-flaeche.fill/CH?geometryFormat=geojson&sr=4326"
 )
+CANTON_API = (
+    "https://api3.geo.admin.ch/rest/services/api/MapServer/"
+    "ch.swisstopo.swissboundaries3d-kanton-flaeche.fill/{number}?geometryFormat=geojson&sr=4326"
+)
 # In degrees: about 500 m.
 TOLERANCE = 0.005
+# About 200 m, for cantons: a position is tested against every vertex.
+CANTON_TOLERANCE = 0.002
 OUT = Path(__file__).resolve().parents[1] / "domains" / "ingestion" / "transform" / "boundaries"
 
 
@@ -87,12 +94,49 @@ def fetch_country() -> dict[str, object]:
     }
 
 
+def fetch_canton(number: int) -> tuple[str, dict[str, object]]:
+    with urllib.request.urlopen(CANTON_API.format(number=number), timeout=300) as response:  # noqa: S310
+        feature = json.load(response)["feature"]
+    geometry = feature["geometry"]
+    polygons = (
+        geometry["coordinates"] if geometry["type"] == "MultiPolygon" else [geometry["coordinates"]]
+    )
+    simplified = []
+    for polygon in polygons:
+        rings = [simplify(ring, CANTON_TOLERANCE) for ring in polygon]
+        rings = [
+            [[round(x, 5), round(y, 5)] for x, y, *_ in ring] for ring in rings if len(ring) >= 4
+        ]
+        if rings:
+            simplified.append(rings)
+    properties = feature["properties"]
+    ak = str(properties["ak"])
+    return ak, {
+        "type": "Feature",
+        "properties": {
+            "number": number,
+            "ak": ak,
+            "name": properties["name"],
+            "source": "swisstopo swissBOUNDARIES3D",
+            "tolerance_deg": CANTON_TOLERANCE,
+        },
+        "geometry": {"type": "MultiPolygon", "coordinates": simplified},
+    }
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
         return 1
     OUT.mkdir(exist_ok=True)
     for arg in argv:
+        if arg == "cantons":
+            for number in range(1, 27):
+                ak, feature = fetch_canton(number)
+                path = OUT / f"canton-{ak}.geojson"
+                path.write_text(json.dumps(feature, separators=(",", ":"), ensure_ascii=False) + "\n")
+                print(f"{path.name}: {path.stat().st_size // 1024} kB")
+            continue
         if arg == "country":
             path = OUT / "country-ch.geojson"
             path.write_text(json.dumps(fetch_country(), separators=(",", ":")) + "\n")
