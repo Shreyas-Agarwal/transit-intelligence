@@ -100,15 +100,24 @@ Each objective ships as its own PR, with `make ci` passing from `domains/ingesti
 
 **Deliverable:** the site running on contract 4, with the parity report.
 
+### Objective 6 – Direction on the Map
+
+The graph keeps the two directions of a link as separate edges, but the map draws one line per station pair and mode, weighted by the busier direction. The trips of each direction show only in the hover. 308 of the 3,848 busy pairs in the Zürich view differ by more than 25% between their directions, and 464 of its 4,808 edges have no reverse.
+
+* Decide how the map shows direction: the two directions side by side, an arrow or a one-way mark, or a choice of direction in the filters. Record it in the design docs before building it.
+* The map's weights and the hover use the same direction rule.
+
+**Deliverable:** direction visible on the map, for every published city.
+
 ---
 
 ## Scope and Risk
 
-Five objectives that change the foundation in one sprint is a lot. The parity check is what makes it safe: a working product before and after.
+Six objectives that change the foundation in one sprint is a lot. The parity check is what makes it safe: a working product before and after.
 
 * **Committed:** Objectives 1 and 2. They are the foundation, and everything in Phase 2 depends on them.
 * **Committed, with risk:** Objective 3. The rules exist; the risk is memory and run time on the national edge weights.
-* **Stretch:** Objectives 4 and 5. If they slip, `main` keeps contract 3 and the site stays at `v1.0.0` until they land. Contract 4 work stays on its branches rather than leaving `main` with a pipeline the site cannot read.
+* **Stretch:** Objectives 4, 5 and 6. If they slip, `main` keeps contract 3 and the site stays at `v1.0.0` until they land. Contract 4 work stays on its branches rather than leaving `main` with a pipeline the site cannot read.
 
 The order follows the dependencies and is not reshuffled to fit the dates. A slip is recorded in this spec when it happens, not in a carryover note afterwards.
 
