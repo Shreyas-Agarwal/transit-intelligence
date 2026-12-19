@@ -307,3 +307,19 @@ the Rust routing engine reads for one service date, under `data/silver/<source_i
 (stations, routes, trips with times shifted across midnight, frequency templates expanded, transfers). The engine,
 `domains/ingestion/extract/access`, is described in [ADR 0024](../../../docs/architecture/adr/0024-routing-engine.md):
 `access run <folder> --out <folder>` for every origin over a window, `access journey` for one journey.
+
+## Reachability dataset (`access_dataset`) and its export
+
+`uv run python -m ingestion.transform.access_dataset 2027-01-19 [--time 12:00] [--version V]` runs
+the engine over every station for six departures, five minutes apart, and writes under
+`.../access/<version>/reachability/<date>/<HHMM>/`: `stations.parquet` (R, its 10th and 90th
+percentile, typical reach, destination accessibility A), `places.parquet`, `hexagons_r{6,7,8}.parquet`,
+`inequality.json` (Gini and Lorenz curves), `network.json` (the pair share, nationally and by canton)
+and `diagnostics.json`. Only places in Switzerland are destinations. Checks that fail stop the write.
+The results and their limits are in [the research note](../../../docs/research/reachability-dataset.md).
+
+`uv run python -m ingestion.transform.export_access 2027-01-19 --out ../../web/static/data` turns it
+into the files the Access page reads (`access/`: hexagons at resolutions 6 and 7, the Swiss stations,
+the inequality and network files, and an index that names the engine's timetable). It needs the
+release build of the engine (`cargo build --release -p access`) only for the live question
+(`access serve`), which the API asks for one origin at a time.
