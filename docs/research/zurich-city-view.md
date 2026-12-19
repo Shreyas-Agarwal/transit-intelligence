@@ -1,6 +1,6 @@
 # The city views, and Zürich against the contract 3 graph
 
-Snapshot `gtfs_fp2026_20261210`. The `zurich-v1` view, which has the box of `v1.0.0` ([ADR 0023](../architecture/adr/0023-city-list-and-city-view.md)) was compared with the contract 3 Zurich graph that was built from the same feed (`data/silver/graph/gtfs_fp2026_20261210`). This is an early look for the parity check of Sprint 07, Objective 5, not the check itself.
+Snapshot `gtfs_fp2026_20261210`. The `zurich-v1` view, which has the box of `v1.0.0` ([ADR 0023](../architecture/adr/0023-city-list-and-city-view.md)) was compared with the contract 3 Zurich graph that was built from the same feed (`data/silver/graph/gtfs_fp2026_20261210`). This is an early look; the parity check itself is in [zurich-parity.md](zurich-parity.md).
 
 ## The cities
 
