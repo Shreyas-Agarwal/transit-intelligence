@@ -15,13 +15,12 @@
 		ranks,
 		type CutRow
 	} from '#lib/analysis/view.ts';
-	import BandBars from '#lib/components/BandBars.svelte';
 	import Header from '#lib/components/Header.svelte';
 	import PageIntro from '#lib/components/PageIntro.svelte';
 	import Scatter from '#lib/components/Scatter.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import { formatDate } from '#lib/data/dates.ts';
-	import { BAND_CHOICES, type Band } from '#lib/data/filters.ts';
+	import type { Band } from '#lib/data/filters.ts';
 	import { ensureCity } from '#lib/city.svelte.ts';
 	import { loadNetwork, type AnalysisData, type Network } from '#lib/data/network.ts';
 	import {
@@ -58,7 +57,8 @@
 	let container: HTMLDivElement;
 	let tab = $state<(typeof TABS)[number]['value']>('weak');
 	let day = $state<Day>('weekdays');
-	let band = $state<Band>('am_peak');
+	// The whole day: the page offers no time bands.
+	const band: Band = 'all';
 	let walk = $state(250);
 	let kind = $state<CutRow['kind']>('station');
 	let all = $state(false);
@@ -140,14 +140,6 @@
 			cut: cuts.get(key) ?? 0
 		}));
 	});
-	const bars = $derived(
-		BAND_CHOICES.filter((c) => c.value !== 'all').map((c) => ({
-			value: c.value,
-			label: c.name,
-			count: (data && contextOf(data.contexts, { day, band: c.value, walk })?.station_cuts) || 0
-		}))
-	);
-
 	function show(row: CutRow) {
 		chosen = rowId(row);
 		const at = [row.station, ...(row.other === null ? [] : [row.other]), ...row.cut];
@@ -395,15 +387,6 @@
 						<Segmented label="Weekday" options={DAYS} value={day} onChange={(v) => (day = v)} />
 					</div>
 					<div class="field-group">
-						<span class="caps">Time band</span>
-						<Segmented
-							label="Time band"
-							options={BAND_CHOICES.map((c) => ({ value: c.value, label: c.name }))}
-							value={band}
-							onChange={(v) => (band = v)}
-						/>
-					</div>
-					<div class="field-group">
 						<span class="caps">A short walk counts as a connection</span>
 						<Segmented
 							label="Walking limit"
@@ -488,10 +471,6 @@
 						<p class="hint">
 							Stations cut off when each station closes, against how central it is.
 						</p>
-					</section>
-					<section class="sect">
-						<span class="caps">Single points of failure by time band</span>
-						<BandBars {bars} value={band} onPick={(v) => (band = v)} />
 					</section>
 				{:else}
 					<section class="sect">

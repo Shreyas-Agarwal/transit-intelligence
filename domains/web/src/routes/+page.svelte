@@ -268,8 +268,8 @@
 						weighted by how many trips run across it, separately for each weekday and time band.
 					</p>
 					<p style="margin:20px 0 0;font-size:19px;line-height:1.55;color:var(--ink2)">
-						Filter by mode, time band and weekday, and the map redraws from the exported data. No
-						backend, no account.
+						Filter by mode and weekday, and the map redraws from the exported data. No backend, no
+						account.
 					</p>
 					<a
 						class="lnk"

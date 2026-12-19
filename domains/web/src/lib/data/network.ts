@@ -21,7 +21,7 @@ import {
 } from '../analysis/queries';
 import type { ContextRow, CutRow } from '../analysis/view';
 import { dataBase } from './cities';
-import { bandRates, bandTotalsQuery, tripsQuery, type Band, type Filters } from './filters';
+import { tripsQuery, type Band, type Filters } from './filters';
 
 export interface Station {
 	key: number;
@@ -51,8 +51,6 @@ export interface Network {
 	modes: string[];
 	/** Trips per day by edge key; edges with none are absent. */
 	trips(filters: Filters): Promise<Map<number, number>>;
-	/** Trips per hour in each time band, under the mode and weekday filters. */
-	bandRates(filters: Filters): Promise<Record<Band, number>>;
 	/** Loads the analysis page's files the first time it is asked. */
 	analysis(): Promise<AnalysisData>;
 	/** Loads the delay page's files the first time it is asked. */
@@ -98,6 +96,7 @@ const DELAY_FILES = ['delay_calls.parquet', 'delay_trips.parquet', 'delay_statio
 
 async function download(base: string, file: string): Promise<Response> {
 	const response = await fetch(`${base}/${file}`);
+	if (response.status === 404) throw new Error(`${file} has not been made for this city.`);
 	if (!response.ok) throw new Error(`Could not load ${file} (HTTP ${response.status})`);
 	return response;
 }
@@ -218,10 +217,6 @@ export async function loadNetwork(city: string): Promise<Network> {
 		async trips(filters) {
 			const { sql, params } = tripsQuery(filters);
 			return new Map((await rows(sql, params)).map((r) => [r.edge_key, r.trips]));
-		},
-		async bandRates(filters) {
-			const { sql, params } = bandTotalsQuery(filters);
-			return bandRates(Object.fromEntries((await rows(sql, params)).map((r) => [r.band, r.trips])));
 		},
 		analysis: () => (analysis ??= loadAnalysis()),
 		delays: () => (delays ??= loadDelays()),

@@ -6,14 +6,7 @@
 	import PageIntro from '#lib/components/PageIntro.svelte';
 	import RunPanel from '#lib/components/RunPanel.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
-	import {
-		BAND_CHOICES,
-		BAND_HOURS,
-		DEFAULT_FILTERS,
-		type Band,
-		type Filters,
-		type Weekday
-	} from '#lib/data/filters.ts';
+	import { BAND_HOURS, DEFAULT_FILTERS, type Filters, type Weekday } from '#lib/data/filters.ts';
 	import type { Diff } from '#lib/data/comparison.ts';
 	import { formatDate } from '#lib/data/dates.ts';
 	import { ensureCity } from '#lib/city.svelte.ts';
@@ -38,7 +31,6 @@
 	];
 	let view = $state<(typeof VIEWS)[number]['id']>('network');
 	let layers = $state({ water: true, border: true, labels: true });
-	let rates: Record<Band, number> | null = $state.raw(null);
 	let hover: Hover = $state.raw(null);
 	let shown = $state({ stations: 0, links: 0 });
 	let error = $state('');
@@ -87,23 +79,6 @@
 
 	$effect(() => map?.setByMode(byMode));
 	$effect(() => void map?.setLayers({ ...layers }));
-
-	// The band picker's heights follow the other two filters.
-	let latestRates = 0;
-	$effect(() => {
-		const current = network;
-		if (!current) return;
-		const wanted = { ...filters };
-		const ticket = ++latestRates;
-		current
-			.bandRates(wanted)
-			.then((found) => {
-				if (ticket === latestRates) rates = found;
-			})
-			.catch((e: unknown) => (error = e instanceof Error ? e.message : String(e)));
-	});
-	const busiest = $derived(Math.max(1, ...Object.values<number>(rates ?? {})));
-	const height = (band: Band) => Math.max(2, Math.round((40 * (rates?.[band] ?? 0)) / busiest));
 
 	const draw = (diff: Diff | null) => {
 		hover = null;
@@ -193,23 +168,6 @@
 								value={filters.mode}
 								onChange={(mode) => (filters.mode = mode)}
 							/>
-						</div>
-						<div class="field-group">
-							<span class="caps">Time band</span>
-							<div class="bands" role="group" aria-label="Time band">
-								{#each BAND_CHOICES as band (band.value)}
-									<button
-										type="button"
-										aria-pressed={filters.band === band.value}
-										onclick={() => (filters.band = band.value)}
-									>
-										<span class="bar" aria-hidden="true">
-											<span style:height="{height(band.value)}px"></span>
-										</span>
-										<span>{band.name}<small>{band.hours}</small></span>
-									</button>
-								{/each}
-							</div>
 						</div>
 						<div class="field-group">
 							<span class="caps">Weekday</span>
@@ -382,49 +340,6 @@
 		position: absolute;
 		inset: 0;
 		background: var(--paper);
-	}
-	.bands {
-		display: flex;
-		border: 1px solid var(--ink);
-	}
-	.bands button {
-		flex: 1 1 0;
-		display: flex;
-		flex-direction: column;
-		justify-content: space-between;
-		align-items: center;
-		height: 80px;
-		padding: 8px 0 7px;
-		border: 0;
-		background: transparent;
-		color: var(--ink);
-		font: inherit;
-		font-size: 11px;
-		font-weight: 500;
-		line-height: 1.25;
-		white-space: nowrap;
-		cursor: pointer;
-	}
-	.bands button + button {
-		border-left: 1px solid var(--hair);
-	}
-	.bands button[aria-pressed='true'] {
-		background: var(--ink);
-		color: var(--on-ink);
-	}
-	.bands small {
-		display: block;
-		font-weight: 400;
-		opacity: 0.7;
-	}
-	.bar {
-		display: flex;
-		align-items: flex-end;
-		height: 40px;
-	}
-	.bar span {
-		width: 14px;
-		background: currentColor;
 	}
 	.checks,
 	.keys {
