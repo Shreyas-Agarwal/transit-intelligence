@@ -46,6 +46,7 @@ def write_timetable(root: Path, version: str, contract: str = "4") -> None:
         },
         "stations": {
             "station_id": ["A", "B", "C", "D", "E"],
+            "station_key": [101, 102, 103, 104, 105],
             "station_name": ["Alpha", "Beta", "Gamma", "Delta", "Echo"],
             "station_lon": [8.50, 8.51, 8.52, 9.50, 9.51],
             "station_lat": [47.37, 47.38, 47.39, 46.37, 46.38],
@@ -253,3 +254,18 @@ def test_a_city_serves_its_exported_map_files(client):
 )
 def test_nothing_else_is_served(client, path):
     assert client.get(path).status_code == 404
+
+
+def test_the_trips_on_each_link_of_a_day(client):
+    body = client.get("/api/network", params={"city": "alpha", "date": str(TUESDAY)}).json()
+    assert (body["city"], body["timetable"]) == ("alpha", "feed_2")
+    # Stations are named by their keys, as the export has them.
+    assert body["links"] == [
+        {"source": 101, "target": 102, "mode": "tram", "trips": 1},
+        {"source": 102, "target": 103, "mode": "tram", "trips": 1},
+    ]
+    monday = client.get("/api/network", params={"city": "alpha", "date": str(MONDAY)}).json()
+    # Two trips A-B; the bus D-E is no part of the city.
+    assert monday["links"] == [{"source": 101, "target": 102, "mode": "tram", "trips": 2}]
+    gamma = client.get("/api/network", params={"city": "gamma", "date": str(MONDAY)}).json()
+    assert gamma["links"] == []

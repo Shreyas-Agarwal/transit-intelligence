@@ -224,6 +224,63 @@ def day_trips(timetable: Timetable, date: dt.date, inside: frozenset[str]) -> li
     return trips
 
 
+@lru_cache(maxsize=4)
+def day_hops(timetable: Timetable, date: dt.date, inside: frozenset[str]) -> pl.DataFrame:
+    """The trips on each link of the city's network on `date`: `source` and `target` station keys,
+    `mode` and `trips`. A link is two consecutive stations of a journey pattern, as in the graph.
+    Counted per pattern, so no trip is read call by call."""
+
+    def scan(name: str) -> pl.LazyFrame:
+        return pl.scan_parquet(timetable.path / f"{name}.parquet")
+
+    services = (
+        pl.scan_parquet(timetable.path / "service_days" / "part=*.parquet")
+        .filter(pl.col("date") == date)
+        .select("service_id")
+    )
+    trips = (
+        scan("trips")
+        .join(services, on="service_id", how="semi")
+        .join(scan("routes").select("route_id", "mode"), on="route_id")
+        .select("trip_id", "mode")
+    )
+    keyed = (
+        scan("stops")
+        .select("stop_id", "station_id")
+        .join(scan("stations").select("station_id", "station_key"), on="station_id")
+    )
+    pattern_stops = scan("pattern_stops").join(keyed, on="stop_id")
+    regional = (
+        pattern_stops.filter(pl.col("station_id").is_in(list(inside)))
+        .select("pattern_key")
+        .unique()
+    )
+    runs = (
+        pl.scan_parquet(timetable.path / "trip_times" / "bucket=*.parquet")
+        .select("trip_id", "pattern_key")
+        .join(regional, on="pattern_key", how="semi")
+        .join(trips, on="trip_id")
+        .group_by("pattern_key", "mode")
+        .agg(pl.len().alias("trips"))
+    )
+    links = (
+        pattern_stops.sort("pattern_key", "position")
+        .select(
+            "pattern_key",
+            pl.col("station_key").alias("source"),
+            pl.col("station_key").shift(-1).over("pattern_key").alias("target"),
+        )
+        .filter(pl.col("target").is_not_null() & (pl.col("source") != pl.col("target")))
+    )
+    return (
+        links.join(runs, on="pattern_key")
+        .group_by("source", "target", "mode")
+        .agg(pl.col("trips").sum())
+        .sort("source", "target", "mode")
+        .collect(engine="streaming")
+    )
+
+
 def stations(timetable: Timetable, ids: set[str]) -> dict[str, Station]:
     rows = (
         pl.scan_parquet(timetable.path / "stations.parquet")

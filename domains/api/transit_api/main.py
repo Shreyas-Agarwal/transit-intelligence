@@ -76,6 +76,21 @@ class Line(BaseModel):
     segments_kept: list[tuple[int, int]]
 
 
+class Link(BaseModel):
+    # Station keys, as the exported nodes and edges have them.
+    source: int
+    target: int
+    mode: str
+    trips: int
+
+
+class NetworkDay(BaseModel):
+    city: str
+    date: dt.date
+    timetable: str
+    links: list[Link]
+
+
 class Stop(BaseModel):
     name: str
     lon: float | None
@@ -248,6 +263,26 @@ def compare(
         new=Side(date=new, timetable=b.version, trips=sum(x.new.trips for x in lines)),
         stations=[Stop(name=known[s].name, lon=known[s].lon, lat=known[s].lat) for s in ordered],
         lines=lines,
+    )
+
+
+@app.get("/api/network")
+def network(
+    city: Annotated[str, Query(description="A city id, as /api/cities lists them")],
+    date: dt.date,
+    timetable: str | None = None,
+) -> NetworkDay:
+    """The trips on each link of a city's network on one calendar day."""
+    available = silver.timetables()
+    if not available:
+        raise HTTPException(503, "No Silver timetables found; run the transform first")
+    chosen = _pick(available, timetable, date)
+    hops = silver.day_hops(chosen, date, _inside(chosen, city))
+    return NetworkDay(
+        city=city,
+        date=date,
+        timetable=chosen.version,
+        links=[Link(**row) for row in hops.iter_rows(named=True)],
     )
 
 
