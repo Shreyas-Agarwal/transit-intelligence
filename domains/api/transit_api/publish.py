@@ -56,6 +56,8 @@ class Pair(BaseModel):
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    # A city id, as `/api/cities` lists them.
+    city: str
     dates: list[dt.date]
     pairs: list[Pair]
     # Shown beside a date on the site.
@@ -106,7 +108,9 @@ def build(config: Config) -> dict[str, bytes]:
     """Every file of the data set, by its path under the output directory."""
     files: dict[str, bytes] = {}
     for date in sorted(set(config.dates)):
-        files[f"run/{date}.json"] = request("/api/vehicles", {"date": str(date)})
+        files[f"run/{date}.json"] = request(
+            "/api/vehicles", {"city": config.city, "date": str(date)}
+        )
 
     dates = {str(date) for date in config.dates}
     labels = {str(date): label for date, label in config.labels.items()}
@@ -117,7 +121,7 @@ def build(config: Config) -> dict[str, bytes]:
     for pair in config.pairs:
         if pair.path() in files:
             raise PublishError(f"A pair is listed twice: {pair.path()}")
-        files[pair.path()] = request("/api/compare", pair.query())
+        files[pair.path()] = request("/api/compare", {"city": config.city, **pair.query()})
 
     listed = {
         path: {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
@@ -126,6 +130,7 @@ def build(config: Config) -> dict[str, bytes]:
     files["index.json"] = _compact(
         {
             "format": FORMAT,
+            "city": config.city,
             "dates": sorted(dates),
             "labels": labels,
             "pairs": [

@@ -15,8 +15,10 @@ Alone: `make dev` here, then <http://127.0.0.1:8000/docs> for the schema. `make 
 
 ## Data
 
-It reads the transformed timetables in `data/silver/static`, or `GTFS_S_SILVER_DIR`, and skips
-any with another contract version. To add one, from `domains/ingestion/transform`:
+It reads the contract 4 timetables in `data/silver/<source_id>/static`, or `GTFS_S_SILVER_DIR`, and
+skips any with another contract version. A city's inside stations come from its view in
+`data/silver/<source_id>/city`, or `GTFS_S_SILVER_CITY_DIR`; build one with
+`uv run python -m ingestion.transform.city_view <city>`. To add one, from `domains/ingestion/transform`:
 
 ```bash
 uv run python -m ingestion.transform --version <snapshot>
@@ -25,10 +27,11 @@ uv run python -m ingestion.transform --version <snapshot>
 ## Endpoints
 
 - `GET /api/timetables`: the publications and the dates each covers.
-- `GET /api/compare?old=YYYY-MM-DD&new=YYYY-MM-DD`: the lines on each day and how they differ.
-  `old_timetable` and `new_timetable` name a publication.
-- `GET /api/vehicles?date=YYYY-MM-DD`: every trip on the road that day, with its times at each
-  station.
+- `GET /api/cities`: the city ids, each with the timetables that have a view of it.
+- `GET /api/compare?city=<id>&old=YYYY-MM-DD&new=YYYY-MM-DD`: the city's lines on each day and how
+  they differ. `old_timetable` and `new_timetable` name a publication.
+- `GET /api/vehicles?city=<id>&date=YYYY-MM-DD`: every trip of the city on the road that day, with
+  its times at each station.
 
 ## Published data
 
@@ -40,7 +43,7 @@ root:
 mise run publish:data
 ```
 
-[published.config.json](../web/published.config.json) lists the dates and comparison pairs. A pair
+[published.config.json](../web/published.config.json) names the `city` and lists the dates and comparison pairs. A pair
 may name a publication on either side with `old_timetable` and `new_timetable`. Dates and pairs may
 carry labels for the site, which opens on the first pair. The output goes to
 `domains/web/static/data/published`, which is not committed:

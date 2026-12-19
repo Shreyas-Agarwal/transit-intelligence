@@ -26,6 +26,12 @@ class TimetableInfo(BaseModel):
     last_date: dt.date
 
 
+class CityInfo(BaseModel):
+    id: str
+    # The timetables that have a view of this city.
+    timetables: list[str]
+
+
 class Side(BaseModel):
     date: dt.date
     timetable: str
@@ -64,6 +70,7 @@ class Stop(BaseModel):
 
 
 class Comparison(BaseModel):
+    city: str
     old: Side
     new: Side
     stations: list[Stop]
@@ -77,6 +84,30 @@ def list_timetables() -> list[TimetableInfo]:
         TimetableInfo(version=t.version, first_date=t.first_date, last_date=t.last_date)
         for t in silver.timetables()
     ]
+
+
+@app.get("/api/cities")
+def list_cities() -> list[CityInfo]:
+    """The cities that can be asked for, with the timetables each has a view of."""
+    found: dict[str, list[str]] = {}
+    for timetable in silver.timetables():
+        for city in silver.cities(timetable):
+            found.setdefault(city, []).append(timetable.version)
+    return [CityInfo(id=city, timetables=found[city]) for city in sorted(found)]
+
+
+def _inside(timetable: Timetable, city: str) -> frozenset[str]:
+    """The stations inside `city` on this timetable."""
+    inside = silver.inside_stations(timetable, city)
+    if inside is None:
+        if not any(city in silver.cities(t) for t in silver.timetables()):
+            raise HTTPException(404, f"No city called {city}")
+        raise HTTPException(
+            503,
+            f"No view of {city} for {timetable.version}; "
+            f"run `python -m ingestion.transform.city_view {city} --version {timetable.version}`",
+        )
+    return inside
 
 
 def _pick(available: list[Timetable], version: str | None, date: dt.date) -> Timetable:
@@ -103,18 +134,21 @@ def _summary(runs: list[Run], off_route: int) -> DaySummary:
 
 @app.get("/api/compare")
 def compare(
+    city: Annotated[str, Query(description="A city id, as /api/cities lists them")],
     old: Annotated[dt.date, Query(description="The earlier service day")],
     new: Annotated[dt.date, Query(description="The later service day")],
     old_timetable: str | None = None,
     new_timetable: str | None = None,
 ) -> Comparison:
-    """Which lines differ between two service days."""
+    """Which lines of a city differ between two service days."""
     available = silver.timetables()
     if not available:
         raise HTTPException(503, "No Silver timetables found; run the transform first")
     a = _pick(available, old_timetable, old)
     b = _pick(available, new_timetable, new)
-    changes = compare_days(silver.day_runs(a, old), silver.day_runs(b, new))
+    changes = compare_days(
+        silver.day_runs(a, old, _inside(a, city)), silver.day_runs(b, new, _inside(b, city))
+    )
 
     # Sent once each and referred to by position, which keeps the answer small.
     ids: set[str] = set()
@@ -154,6 +188,7 @@ def compare(
 
     lines = [line(change) for change in changes]
     return Comparison(
+        city=city,
         old=Side(date=old, timetable=a.version, trips=sum(x.old.trips for x in lines)),
         new=Side(date=new, timetable=b.version, trips=sum(x.new.trips for x in lines)),
         stations=[Stop(name=known[s].name, lon=known[s].lon, lat=known[s].lat) for s in ordered],
@@ -179,6 +214,7 @@ class VehicleTrip(BaseModel):
 
 
 class Day(BaseModel):
+    city: str
     date: dt.date
     timetable: str
     stations: list[Stop]
@@ -187,15 +223,20 @@ class Day(BaseModel):
 
 
 @app.get("/api/vehicles")
-def vehicles(date: dt.date, timetable: str | None = None) -> Day:
-    """Everything that moves on a calendar day, for the client to animate."""
+def vehicles(
+    city: Annotated[str, Query(description="A city id, as /api/cities lists them")],
+    date: dt.date,
+    timetable: str | None = None,
+) -> Day:
+    """Everything that moves in a city on a calendar day, for the client to animate."""
     available = silver.timetables()
     if not available:
         raise HTTPException(503, "No Silver timetables found; run the transform first")
     chosen = _pick(available, timetable, date)
+    inside = _inside(chosen, city)
     trips = calendar_day(
-        silver.day_trips(chosen, date),
-        silver.day_trips(chosen, date - dt.timedelta(days=1)),
+        silver.day_trips(chosen, date, inside),
+        silver.day_trips(chosen, date - dt.timedelta(days=1), inside),
     )
     ids = {station for trip in trips for station in trip.stations}
     known = silver.stations(chosen, ids)
@@ -226,6 +267,7 @@ def vehicles(date: dt.date, timetable: str | None = None) -> Day:
             )
         )
     return Day(
+        city=city,
         date=date,
         timetable=chosen.version,
         stations=[Stop(name=known[s].name, lon=known[s].lon, lat=known[s].lat) for s in ordered],

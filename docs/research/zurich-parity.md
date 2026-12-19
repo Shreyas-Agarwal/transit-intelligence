@@ -4,7 +4,7 @@ Snapshot `gtfs_fp2026_20261210`. This is the parity check of [Sprint 07](../road
 
 Run `tools/parity_zurich_v1.py` from the repository root. Keys are hashes that differ between the contracts, so everything is joined on station ids and mode.
 
-**Result.** Stations, edges and trips per day match. Edge weights match on every edge that touches an inside station, and differ on 846 edges between two stations outside the box, where `v1.0.0` was wrong. Four stations change from inside to boundary. Both differences are explained below.
+**Result.** Stations, edges and trips per day match, and so does the API's day of trips. Edge weights match on every edge that touches an inside station, and differ on 846 edges between two stations outside the box, where `v1.0.0` was wrong. Four stations change from inside to boundary. Both differences are explained below, and the second also accounts for 28 trips of the API's day.
 
 ## What `v1.0.0` is
 
@@ -41,6 +41,10 @@ Contract 3 called a station inside when any of its stops was inside the box. Con
 | Binz bei Maur, Bautacher | 47.35836, 8.630034 | 0.00003° of longitude |
 
 The site's `inside` flag follows the view, so the analysis page counts 843 stations where `v1.0.0` counted 847. The 26 edges at these stations have equal weights in both.
+
+## The API's day of trips
+
+The API now reads a city through patterns ([ADR 0019](../architecture/adr/0019-comparison-api.md)). `/api/vehicles?city=zurich-v1&date=2026-12-09` took 1.2 s and 770 MB, and returns 21,532 trips against the 21,560 published at `v1.0.0`. Every trip it returns is in the `v1.0.0` file with the same stations and times. The 28 trips only in `v1.0.0` all call inside the box at one of the four stations of difference 2, and nowhere else, so the view does not hold them.
 
 ## Conclusion
 
