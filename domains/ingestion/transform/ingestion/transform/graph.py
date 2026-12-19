@@ -45,6 +45,7 @@ from .geometry import build_edge_geometry, haversine_m
 from .ids import with_stable_key
 from .modes import mode_family
 from .partitions import ordered_trips, typed_buckets
+from .places import build_places, places_info
 from .runlog import memory_note
 from .service_calendar import weekday_date_counts
 from .source import source_id
@@ -85,6 +86,9 @@ class TransitGraph:
     node_metrics: pl.DataFrame
     busiest_corridors: pl.DataFrame
     diagnostics: dict[str, int] = field(default_factory=dict)
+    # National builds only; a city view does not carry places.
+    places: pl.DataFrame = field(default_factory=pl.DataFrame)
+    station_place: pl.DataFrame = field(default_factory=pl.DataFrame)
 
     def artifacts(self) -> dict[str, pl.DataFrame]:
         return {
@@ -95,6 +99,8 @@ class TransitGraph:
             "transfer_edges": self.transfer_edges,
             "node_metrics": self.node_metrics,
             "busiest_corridors": self.busiest_corridors,
+            "places": self.places,
+            "station_place": self.station_place,
         }
 
 
@@ -557,6 +563,8 @@ def build_transit_graph(
     logger.info("analytics done%s", memory_note())
     diagnostics["nodes"] = nodes.height
     diagnostics |= structure_info(nodes, edges, transfer_edges)
+    places, station_place = build_places(nodes, transfer_edges)
+    diagnostics |= places_info(places, station_place)
     return TransitGraph(
         nodes=nodes,
         edges=edges,
@@ -565,5 +573,7 @@ def build_transit_graph(
         transfer_edges=transfer_edges,
         node_metrics=node_metrics,
         busiest_corridors=corridors,
+        places=places,
+        station_place=station_place,
         diagnostics=diagnostics,
     )

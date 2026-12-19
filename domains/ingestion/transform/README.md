@@ -132,6 +132,9 @@ edge_weights.parquet        (edge_key, dow 1-7, band, trips_per_day, implied_ave
 transfer_edges.parquet      walking links between different stations (min_transfer_time_s)
 node_metrics.parquet        degree, strength, PageRank, betweenness, connected components
 busiest_corridors.parquet   top 200 station pairs by average daily trips
+places.parquet              stations merged into places by name and distance, or a short feed transfer
+                            (place_id, place_name, place_lat/lon, n_stations, n_stops, span_m)
+station_place.parquet       (station_id, place_id): every station is in exactly one place
 contract.json               versions, boundary, row counts, diagnostics, warnings
 suitability.json            what this snapshot is fit for
 ```
