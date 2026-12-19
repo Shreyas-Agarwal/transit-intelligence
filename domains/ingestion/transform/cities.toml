@@ -85,3 +85,28 @@ source = "ch-opentransportdata"
 [city.boundary]
 type = "geojson"
 file = "municipality-581.geojson"
+
+# Basel, where much of the foreign traffic enters the network: the German and French railways meet
+# the SBB at Basel SBB and Basel Bad Bf.
+[[city]]
+id = "basel"
+name = "Basel"
+country = "CH"
+source = "ch-opentransportdata"
+
+[city.boundary]
+type = "geojson"
+file = "municipality-2701.geojson"
+
+# The whole country, simplified to about 500 m at the border (tools/fetch_boundaries.py). A station
+# within that distance of the border can be on the wrong side; foreign stops beyond it are
+# boundary stations, which is what draws the trains that leave the country.
+[[city]]
+id = "switzerland"
+name = "Switzerland"
+country = "CH"
+source = "ch-opentransportdata"
+
+[city.boundary]
+type = "geojson"
+file = "country-ch.geojson"

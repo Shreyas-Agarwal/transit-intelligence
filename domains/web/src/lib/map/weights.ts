@@ -52,6 +52,20 @@ export function buildLines(edges: Edge[], trips: Map<number, number>, hours: num
 	return [...lines.values()].sort((x, y) => x.weightClass - y.weightClass);
 }
 
+/** Above this ratio between its directions' trips a link is drawn with an arrow. */
+export const DIRECTION_RATIO = 1.25;
+
+/**
+ * Which way a line is busier: 1 along its coordinates (source to target), -1 against them, 0 where
+ * the directions are about equal. A link that runs one way only has no trips the other way.
+ */
+export function direction(line: Pick<Line, 'forward' | 'backward'>): -1 | 0 | 1 {
+	const { forward, backward } = line;
+	if (forward > backward * DIRECTION_RATIO) return 1;
+	if (backward > forward * DIRECTION_RATIO) return -1;
+	return 0;
+}
+
 /** Fixed order, so a mode keeps its colour and its side of a shared link. */
 export const MODES = ['rail', 'tram', 'bus', 'ferry', 'funicular'] as const;
 

@@ -21,7 +21,7 @@ import polars as pl
 from .cascade import Assumptions
 from .cascade_experiments import DEEP_HOURS, MIN_CASES, REFERENCE_S
 from .cascade_sweep import Peak, load_calls
-from .region import inside
+from .city import Boundary
 
 # The hours the page offers a profile of places for.
 PLACE_HOURS = (7, 11, 17, 20)
@@ -34,7 +34,9 @@ def latest_experiments(cascade: Path, version: str) -> Path | None:
     return found[-1].parent if found else None
 
 
-def _tables(peak: Peak, stations: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
+def _tables(
+    peak: Peak, stations: pl.DataFrame, boundary: Boundary
+) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
     """Calls, trips and stations, numbered from zero so the browser can index by them."""
     used = (
         stations.filter(pl.col("station_id").is_in(list(set(peak.station))))
@@ -68,7 +70,7 @@ def _tables(peak: Peak, stations: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFr
         pl.col("station_name").alias("name"),
         pl.col("station_lon").alias("lon"),
         pl.col("station_lat").alias("lat"),
-        inside("station_lat", "station_lon").alias("inside"),
+        boundary.contains("station_lat", "station_lon").alias("inside"),
         "station_id",
     )
     return calls, trips, named
@@ -117,13 +119,13 @@ def _profiles(experiments: Path, station_ids: list[str]) -> dict[str, object]:
     }
 
 
-def export_delays(out: Path, silver: Path, experiments: Path) -> str:
+def export_delays(out: Path, silver: Path, experiments: Path, boundary: Boundary) -> str:
     """Writes the delay page's files and returns the day they are of."""
     results = json.loads((experiments / "experiments.json").read_text())
     date = dt.date.fromisoformat(results["date"])
     assumptions = Assumptions(**results["assumptions"])
-    peak = load_calls(silver, date, assumptions=assumptions)
-    calls, trips, stations = _tables(peak, pl.read_parquet(silver / "stations.parquet"))
+    peak = load_calls(silver, date, assumptions=assumptions, boundary=boundary)
+    calls, trips, stations = _tables(peak, pl.read_parquet(silver / "stations.parquet"), boundary)
 
     out.mkdir(parents=True, exist_ok=True)
     calls.write_parquet(out / "delay_calls.parquet", compression="zstd", compression_level=19)

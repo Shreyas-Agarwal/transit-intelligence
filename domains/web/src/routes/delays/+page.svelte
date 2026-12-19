@@ -8,6 +8,7 @@
 	import ProfileMap from '#lib/components/ProfileMap.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import { formatDate } from '#lib/data/dates.ts';
+	import { city, ensureCity } from '#lib/city.svelte.ts';
 	import { loadNetwork, type DelayData, type Network } from '#lib/data/network.ts';
 	import { startDelays } from '#lib/delays/client.ts';
 	import { clock, departureIndex, next } from '#lib/delays/departures.ts';
@@ -87,7 +88,11 @@
 
 	const fail = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
 	const count = (n: number) => n.toLocaleString('en');
-	const shortName = (name: string) => name.replace(/^Zürich,? /, '');
+	// A station is named after its place: "Zürich, Paradeplatz" reads "Paradeplatz" in Zürich.
+	const shortName = (name: string) => {
+		const place = `${city.name},`;
+		return city.name && name.startsWith(place) ? name.slice(place.length).trimStart() : name;
+	};
 	const stationName = (station: number) =>
 		shortName(data?.stations[station]?.name ?? 'Unnamed station');
 	const weekday = (date: string) =>
@@ -335,7 +340,8 @@
 				if (response.ok) context = (await response.json()) as FeatureCollection;
 			})
 			.catch(fail);
-		loadNetwork()
+		ensureCity()
+			.then((chosen) => loadNetwork(chosen.id))
 			.then(async (found) => {
 				opened = found;
 				const extra = await found.delays();

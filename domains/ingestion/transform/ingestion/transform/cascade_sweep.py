@@ -1,7 +1,7 @@
 """Delay every trip at every stop of a peak hour, and see what spreads where.
 
-`python -m ingestion.transform.cascade_sweep --date 2026-12-16` reads the latest
-static Silver snapshot, holds each trip that leaves a stop inside the region in
+`python -m ingestion.transform.cascade_sweep --city zurich --date 2026-12-16` reads the latest
+static Silver snapshot, holds each trip that leaves a stop inside the city in
 the chosen hour, once per delay size, and writes three tables:
 
 * `runs.parquet`: one row per trip, stop and delay: what it did to others;
@@ -35,8 +35,9 @@ from .cascade import (
     Timetable,
     most_at_once,
 )
+from .city import Boundary, get_city
 from .geometry import haversine_m
-from .region import inside as in_zurich
+from .partitions import read_buckets
 from .silver_paths import cascade_root, silver_root
 
 log = logging.getLogger(__name__)
@@ -76,11 +77,16 @@ class Peak:
 
 
 def load_peak(
-    silver: Path, date: dt.date, hour: int, assumptions: Assumptions | None = None
+    silver: Path,
+    date: dt.date,
+    hour: int,
+    assumptions: Assumptions | None = None,
+    *,
+    boundary: Boundary,
 ) -> Peak:
     """The calls around one hour; trips can be held where they leave in that hour."""
     start, end = hour * 3600 - BEFORE_S, (hour + 1) * 3600 + AFTER_S
-    peak = load_calls(silver, date, start, end, assumptions)
+    peak = load_calls(silver, date, start, end, assumptions, boundary=boundary)
     peak.holdable = [
         i for i in peak.holdable if hour * 3600 <= peak.timetable.departure[i] < (hour + 1) * 3600
     ]
@@ -93,41 +99,53 @@ def load_calls(
     start: int = 0,
     end: int = 2**31 - 1,
     assumptions: Assumptions | None = None,
+    *,
+    boundary: Boundary,
 ) -> Peak:
     """The calls of a service day from `start` to `end`, in seconds; by default
-    the whole day."""
+    the whole day. The trips are those that call at a stop inside `boundary`."""
+
+    day_rows: pl.DataFrame | None = None
 
     def scan(name: str) -> pl.LazyFrame:
         if name == "stop_times":
-            return pl.scan_parquet(silver / "stop_times" / "bucket=*.parquet")
+            assert day_rows is not None, "the day's calls are read first"
+            return day_rows.lazy()
         if name == "service_days":
             return pl.scan_parquet(silver / "service_days" / "part=*.parquet")
         frame = pl.scan_parquet(silver / f"{name}.parquet")
         if name == "stops":
-            # The region is applied here, on read; Silver has none (see `region.py`).
+            # Silver has no region: the city's boundary is applied here, on read.
             frame = frame.with_columns(
-                pl.when(in_zurich("stop_lat", "stop_lon"))
+                pl.when(boundary.contains("stop_lat", "stop_lon"))
                 .then(pl.lit("inside"))
                 .otherwise(pl.lit("outside"))
                 .alias("geographic_scope")
             )
         return frame
 
+    # `stop_times` is the whole country's, so it is read a bucket at a time and only the calls
+    # of the trips that run on the day and call at a stop inside the boundary are kept.
     services = scan("service_days").filter(pl.col("date") == date).select("service_id")
-    region_trips = (
-        scan("stop_times")
-        .join(
-            scan("stops").filter(pl.col("geographic_scope") == "inside").select("stop_id"),
-            on="stop_id",
-            how="semi",
-        )
-        .select("trip_id")
-        .unique()
+    day_trips = (
+        scan("trips").join(services, on="service_id", how="semi").select("trip_id").collect()
     )
+    inside_stops = (
+        scan("stops").filter(pl.col("geographic_scope") == "inside").select("stop_id").collect()
+    )
+    kept: list[pl.DataFrame] = []
+    for bucket in read_buckets(silver):
+        rows = bucket.join(day_trips, on="trip_id", how="semi")
+        city = rows.join(inside_stops, on="stop_id", how="semi").select("trip_id").unique()
+        kept.append(
+            rows.join(city, on="trip_id", how="semi").select(
+                "trip_id", "stop_id", "stop_sequence", "arrival_secs", "departure_secs"
+            )
+        )
+    day_rows = pl.concat(kept)
     trips = (
         scan("trips")
-        .join(services, on="service_id", how="semi")
-        .join(region_trips, on="trip_id", how="semi")
+        .join(day_rows.select("trip_id").unique().lazy(), on="trip_id", how="semi")
         .join(scan("routes"), on="route_id")
         .select("trip_id", "block_id", "trip_headsign", "mode", "line_key", "route_short_name")
     )
@@ -419,6 +437,7 @@ def main(argv: list[str] | None = None) -> int:
         metavar="SECONDS",
         help="delay to inject (repeatable; default: 180, 300 and 480)",
     )
+    parser.add_argument("--city", default="zurich", help="a city id from cities.toml")
     parser.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 1))
     parser.add_argument("--name", default="central", help="name of this set of assumptions")
     for field, value in asdict(defaults).items():
@@ -429,7 +448,8 @@ def main(argv: list[str] | None = None) -> int:
 
     silver = silver_root() / "latest"
     assumptions = Assumptions(**{field: getattr(args, field) for field in asdict(defaults)})
-    peak = load_peak(silver, args.date, args.hour, assumptions)
+    city = get_city(args.city)
+    peak = load_peak(silver, args.date, args.hour, assumptions, boundary=city.boundary)
     delays = args.delays or [180, 300, 480]
     log.info("%d calls, holding at %d of them", len(peak.timetable), len(peak.holdable))
     runs, stations = sweep(peak, delays, args.workers)
@@ -438,13 +458,13 @@ def main(argv: list[str] | None = None) -> int:
         pl.read_parquet(silver / "stations.parquet")
         .select("station_id", "station_name", "station_lat", "station_lon")
         .with_columns(
-            pl.when(in_zurich("station_lat", "station_lon"))
+            pl.when(city.boundary.contains("station_lat", "station_lon"))
             .then(pl.lit("inside"))
             .otherwise(pl.lit("outside"))
             .alias("geographic_scope")
         )
     )
-    out = cascade_root() / silver.resolve().name / f"{args.date}-{args.hour:02d}-{args.name}"
+    out = cascade_root(city.id) / silver.resolve().name / f"{args.date}-{args.hour:02d}-{args.name}"
     out.mkdir(parents=True, exist_ok=True)
     runs.join(names.select("station_id", "station_name"), on="station_id").write_parquet(
         out / "runs.parquet"
@@ -452,6 +472,7 @@ def main(argv: list[str] | None = None) -> int:
     stations = stations.join(names, on="station_id")
     stations.write_parquet(out / "stations.parquet")
     summary = {
+        "city": city.id,
         "snapshot": silver.resolve().name,
         "date": str(args.date),
         "hour": args.hour,

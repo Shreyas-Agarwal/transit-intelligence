@@ -20,7 +20,9 @@ import {
 	type Day
 } from '../analysis/queries';
 import type { ContextRow, CutRow } from '../analysis/view';
-import { bandRates, bandTotalsQuery, tripsQuery, type Band, type Filters } from './filters';
+import { dataBase } from './cities';
+import { loadNetworkDay, tripsByEdge } from './day';
+import { tripsQuery, type Band, type Filters } from './filters';
 
 export interface Station {
 	key: number;
@@ -48,10 +50,8 @@ export interface Network {
 	stations: Station[];
 	edges: Edge[];
 	modes: string[];
-	/** Trips per day by edge key; edges with none are absent. */
+	/** Trips per day by edge key; edges with none are absent. A date asks the API for that day. */
 	trips(filters: Filters): Promise<Map<number, number>>;
-	/** Trips per hour in each time band, under the mode and weekday filters. */
-	bandRates(filters: Filters): Promise<Record<Band, number>>;
 	/** Loads the analysis page's files the first time it is asked. */
 	analysis(): Promise<AnalysisData>;
 	/** Loads the delay page's files the first time it is asked. */
@@ -90,18 +90,21 @@ export interface DelayData {
 	stations: Place[];
 }
 
-const CONTRACT_VERSION = '3';
+const CONTRACT_VERSION = '4';
 const FILES = ['nodes.parquet', 'edges.parquet', 'weights.parquet'];
 const ANALYSIS_FILES = ['walks.parquet', 'contexts.parquet', 'cuts.parquet'];
 const DELAY_FILES = ['delay_calls.parquet', 'delay_trips.parquet', 'delay_stations.parquet'];
 
 async function download(base: string, file: string): Promise<Response> {
 	const response = await fetch(`${base}/${file}`);
+	if (response.status === 404) throw new Error(`${file} has not been made for this city.`);
 	if (!response.ok) throw new Error(`Could not load ${file} (HTTP ${response.status})`);
 	return response;
 }
 
-export async function loadNetwork(base = '/data'): Promise<Network> {
+/** The network of one city, as `export_web` wrote it. */
+export async function loadNetwork(city: string): Promise<Network> {
+	const base = dataBase(city);
 	// Loaded here, not at the top: its Node build fails when the pages are prerendered.
 	const duckdb = await import('@duckdb/duckdb-wasm');
 	const meta = (await (await download(base, 'meta.json')).json()) as Meta;
@@ -213,12 +216,12 @@ export async function loadNetwork(base = '/data'): Promise<Network> {
 		edges,
 		modes: [...new Set(edges.map((e) => e.mode))].sort(),
 		async trips(filters) {
+			if (filters.date) {
+				const day = await loadNetworkDay(city, filters.date);
+				return tripsByEdge(edges, day.links, filters.mode);
+			}
 			const { sql, params } = tripsQuery(filters);
 			return new Map((await rows(sql, params)).map((r) => [r.edge_key, r.trips]));
-		},
-		async bandRates(filters) {
-			const { sql, params } = bandTotalsQuery(filters);
-			return bandRates(Object.fromEntries((await rows(sql, params)).map((r) => [r.band, r.trips])));
 		},
 		analysis: () => (analysis ??= loadAnalysis()),
 		delays: () => (delays ??= loadDelays()),

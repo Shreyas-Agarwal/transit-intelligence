@@ -15,7 +15,7 @@ import { DelayLayer } from './DelayLayer';
 import { ImpactLayer, type Pick } from './ImpactLayer';
 import { placeLabels } from './labels';
 import { VehicleLayer } from './VehicleLayer';
-import { laneOffsets, MODES, modeSlot, type Dot, type Line } from './weights';
+import { direction, laneOffsets, MODES, modeSlot, type Dot, type Line } from './weights';
 
 maplibre.setWorkerUrl(workerUrl);
 
@@ -50,7 +50,7 @@ const DIFF_LAYERS = [
 	{ state: 'removed', width: 2.2, dash: [2.6, 1.8] }
 ] as const;
 const DIFF_IDS = DIFF_LAYERS.map((layer) => `diff-${layer.state}`);
-const NETWORK_IDS = ['lines', 'stations'];
+const NETWORK_IDS = ['lines', 'direction', 'stations'];
 const TRACK_IDS = ['tracks', 'route', 'route-stops'];
 
 const empty: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -134,6 +134,21 @@ export class NetworkMap {
 					{ id: 'borders', type: 'line', source: 'context', filter: kind('border') },
 					{ id: 'city', type: 'line', source: 'context', filter: kind('city') },
 					{ id: 'lines', type: 'line', source: 'lines', layout: { 'line-cap': 'round' } },
+					{
+						id: 'direction',
+						type: 'symbol',
+						source: 'lines',
+						// Where a link is long enough on screen to hold an arrow.
+						minzoom: 11,
+						filter: ['!=', ['get', 'direction'], 0],
+						layout: {
+							'symbol-placement': 'line',
+							'symbol-spacing': 60,
+							'icon-image': 'direction-arrow',
+							'icon-size': 0.55,
+							'icon-rotate': ['case', ['==', ['get', 'direction'], -1], 180, 0]
+						}
+					},
 					{ id: 'stations', type: 'circle', source: 'stations' },
 					{ id: 'tracks', type: 'line', source: 'tracks' },
 					{ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round' } },
@@ -390,6 +405,26 @@ export class NetworkMap {
 		return this.byMode ? widths.map((w) => Math.max(w, MODE_MIN_WIDTH)) : widths;
 	}
 
+	/** The arrowhead of a one-way or busier-one-way link, in ink, pointing along the line. */
+	private drawArrow(colour: string): void {
+		const size = 24;
+		const canvas = document.createElement('canvas');
+		canvas.width = canvas.height = size;
+		const context = canvas.getContext('2d');
+		if (!context) return;
+		context.strokeStyle = colour;
+		context.lineWidth = 4;
+		context.lineCap = 'round';
+		context.lineJoin = 'round';
+		context.beginPath();
+		context.moveTo(7, 4);
+		context.lineTo(17, 12);
+		context.lineTo(7, 20);
+		context.stroke();
+		if (this.map.hasImage('direction-arrow')) this.map.removeImage('direction-arrow');
+		this.map.addImage('direction-arrow', context.getImageData(0, 0, size, size));
+	}
+
 	private drawLines(): void {
 		const widths = this.widths();
 		const offsets = this.byMode
@@ -407,7 +442,8 @@ export class NetworkMap {
 					index,
 					class: line.weightClass,
 					mode: modeSlot(line.mode),
-					offset: offsets[index]
+					offset: offsets[index],
+					direction: direction(line)
 				},
 				geometry: { type: 'LineString', coordinates: line.coordinates }
 			}))
@@ -416,6 +452,7 @@ export class NetworkMap {
 
 	private applyTheme(): void {
 		const t = theme();
+		this.drawArrow(t.ink);
 		this.map.setPaintProperty('tracks', 'line-color', t.lines[0]!);
 		this.map.setPaintProperty('tracks', 'line-width', 1);
 		this.map.setPaintProperty('route', 'line-color', t.lines[2]!);
@@ -516,10 +553,16 @@ export class NetworkMap {
 		this.map.setPaintProperty('changed-stops', 'circle-stroke-width', 2);
 		this.map.setPaintProperty('stations', 'circle-color', t.plate);
 		this.map.setPaintProperty('stations', 'circle-stroke-color', t.ink);
+		// Nothing at country scale, where thousands of stations would hide the lines under them;
+		// they come in as the map is zoomed to a region, and grow towards a street.
 		this.map.setPaintProperty('stations', 'circle-radius', [
 			'interpolate',
 			['linear'],
 			['zoom'],
+			7,
+			0,
+			9,
+			['interpolate', ['linear'], ['get', 'departures'], 0, 0.5, 60, 2.5],
 			10,
 			['interpolate', ['linear'], ['get', 'departures'], 0, 0.8, 60, 3.5],
 			14,
@@ -529,6 +572,10 @@ export class NetworkMap {
 			'interpolate',
 			['linear'],
 			['zoom'],
+			7,
+			0,
+			9,
+			0.3,
 			10,
 			0.6,
 			14,

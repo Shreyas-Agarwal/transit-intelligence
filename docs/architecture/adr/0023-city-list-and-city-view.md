@@ -93,7 +93,8 @@ another contract version is ignored and rebuilt.
 * A municipality is the whole municipality: the parts of it with no stop are inside the boundary and
   cost nothing, and a stop just over the border is a boundary station, not an inside one.
 * A cached view records its boundary (the polygon's hash included) and is rebuilt when it changes.
-* `region.py` stays until the export and the delay sweeps take a city (Objective 5).
+* The web export and the delay sweeps take a city, and `region.py` is gone. The sweeps read
+  `stop_times` a bucket at a time and keep the day's trips that call inside the city.
 
 ## Alternatives considered
 

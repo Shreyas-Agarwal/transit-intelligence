@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 
+	import { city, ensureCity } from '#lib/city.svelte.ts';
 	import DateField from '#lib/components/DateField.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import { isPublished, published, type PublishedPair } from '#lib/data/api.ts';
@@ -64,7 +65,8 @@
 	const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 	onMount(() => {
-		Promise.all([loadTimetables(), published()])
+		ensureCity()
+			.then((chosen) => Promise.all([loadTimetables(), published(chosen.id)]))
 			.then(([found, index]) => {
 				const newest = found[0];
 				if (!newest) throw new Error('There are no timetables to compare yet.');
@@ -92,7 +94,7 @@
 		if (!request.old || !request.new) return;
 		const ticket = ++latest;
 		loading = true;
-		loadComparison(request)
+		loadComparison(city.id, request)
 			.then((answer) => {
 				if (ticket !== latest) return;
 				result = answer;

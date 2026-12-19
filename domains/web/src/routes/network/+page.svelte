@@ -2,20 +2,16 @@
 	import { onMount } from 'svelte';
 
 	import ComparePanel from '#lib/components/ComparePanel.svelte';
+	import DateField from '#lib/components/DateField.svelte';
 	import Header from '#lib/components/Header.svelte';
 	import PageIntro from '#lib/components/PageIntro.svelte';
 	import RunPanel from '#lib/components/RunPanel.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
-	import {
-		BAND_CHOICES,
-		BAND_HOURS,
-		DEFAULT_FILTERS,
-		type Band,
-		type Filters,
-		type Weekday
-	} from '#lib/data/filters.ts';
-	import type { Diff } from '#lib/data/comparison.ts';
+	import { BAND_HOURS, DEFAULT_FILTERS, type Filters, type Weekday } from '#lib/data/filters.ts';
+	import { isPublished } from '#lib/data/api.ts';
+	import { loadTimetables, weekday, type Diff } from '#lib/data/comparison.ts';
 	import { formatDate } from '#lib/data/dates.ts';
+	import { ensureCity } from '#lib/city.svelte.ts';
 	import { loadNetwork, type Network } from '#lib/data/network.ts';
 	import { NetworkMap, type Hover } from '#lib/map/NetworkMap.ts';
 	import { buildDots, buildLines, CLASS_BREAKS, MODES, modeSlot } from '#lib/map/weights.ts';
@@ -37,10 +33,14 @@
 	];
 	let view = $state<(typeof VIEWS)[number]['id']>('network');
 	let layers = $state({ water: true, border: true, labels: true });
-	let rates: Record<Band, number> | null = $state.raw(null);
 	let hover: Hover = $state.raw(null);
 	let shown = $state({ stations: 0, links: 0 });
 	let error = $state('');
+	// The days the timetables cover; a date is read live, which the published site cannot do.
+	// Today, or the nearest day the timetables cover.
+	const clamp = (day: string) => (day < range.min ? range.min : day > range.max ? range.max : day);
+	const today = new Date().toLocaleDateString('en-CA');
+	let range = $state({ min: '', max: '' });
 
 	// What a link's style means: for whole lines, or one line's links once it is picked.
 	const LINE_LABELS = {
@@ -69,7 +69,22 @@
 		const wanted = new URLSearchParams(location.search).get('view');
 		view = VIEWS.find((v) => v.id === wanted)?.id ?? 'network';
 		let gone = false;
-		loadNetwork()
+		if (!isPublished()) {
+			loadTimetables()
+				.then((found) => {
+					range = {
+						min: found.map((t) => t.first_date).sort()[0] ?? '',
+						max:
+							found
+								.map((t) => t.last_date)
+								.sort()
+								.at(-1) ?? ''
+					};
+				})
+				.catch(() => {});
+		}
+		ensureCity()
+			.then((chosen) => loadNetwork(chosen.id))
 			.then((loaded) => {
 				if (gone) return loaded.close();
 				map = new NetworkMap(container, loaded.meta.region, (h) => (hover = h));
@@ -85,23 +100,6 @@
 
 	$effect(() => map?.setByMode(byMode));
 	$effect(() => void map?.setLayers({ ...layers }));
-
-	// The band picker's heights follow the other two filters.
-	let latestRates = 0;
-	$effect(() => {
-		const current = network;
-		if (!current) return;
-		const wanted = { ...filters };
-		const ticket = ++latestRates;
-		current
-			.bandRates(wanted)
-			.then((found) => {
-				if (ticket === latestRates) rates = found;
-			})
-			.catch((e: unknown) => (error = e instanceof Error ? e.message : String(e)));
-	});
-	const busiest = $derived(Math.max(1, ...Object.values<number>(rates ?? {})));
-	const height = (band: Band) => Math.max(2, Math.round((40 * (rates?.[band] ?? 0)) / busiest));
 
 	const draw = (diff: Diff | null) => {
 		hover = null;
@@ -192,32 +190,39 @@
 								onChange={(mode) => (filters.mode = mode)}
 							/>
 						</div>
-						<div class="field-group">
-							<span class="caps">Time band</span>
-							<div class="bands" role="group" aria-label="Time band">
-								{#each BAND_CHOICES as band (band.value)}
-									<button
-										type="button"
-										aria-pressed={filters.band === band.value}
-										onclick={() => (filters.band = band.value)}
-									>
-										<span class="bar" aria-hidden="true">
-											<span style:height="{height(band.value)}px"></span>
-										</span>
-										<span>{band.name}<small>{band.hours}</small></span>
+						{#if filters.date}
+							<div class="field-group">
+								<span class="caps">Date</span>
+								<div class="datepick">
+									<DateField
+										label="Network"
+										value={filters.date}
+										min={range.min}
+										max={range.max}
+										onChange={(date) => (filters.date = date)}
+									/>
+									<button type="button" class="btn-l" onclick={() => (filters.date = null)}>
+										Typical day
 									</button>
-								{/each}
+								</div>
+								<p class="hint">{weekday(filters.date)}: the trips that ran, not an average.</p>
 							</div>
-						</div>
-						<div class="field-group">
-							<span class="caps">Weekday</span>
-							<Segmented
-								label="Weekday"
-								options={DAYS}
-								value={filters.weekday}
-								onChange={(weekday) => (filters.weekday = weekday)}
-							/>
-						</div>
+						{:else}
+							<div class="field-group">
+								<span class="caps">Weekday</span>
+								<Segmented
+									label="Weekday"
+									options={DAYS}
+									value={filters.weekday}
+									onChange={(day) => (filters.weekday = day)}
+								/>
+							</div>
+							{#if range.min}
+								<button type="button" class="btn-l" onclick={() => (filters.date = clamp(today))}>
+									Pick a date
+								</button>
+							{/if}
+						{/if}
 					</section>
 					<section class="sect">
 						<span class="caps">Layers</span>
@@ -231,6 +236,20 @@
 									{@render line(`var(--w${3 - i})`, `var(--sw${3 - i})`)}{label}
 								</span>
 							{/each}
+						</div>
+						<div class="keys">
+							<span class="key">
+								<svg width="36" height="12" aria-hidden="true">
+									<path d="M0 6H36" style="stroke: var(--w1); stroke-width: 2" />
+									<path
+										d="M16 2l5 4-5 4"
+										style="stroke: var(--ink); fill: none; stroke-width: 1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+									/>
+								</svg>
+								One way, or busier one way (zoom in)
+							</span>
 						</div>
 						{#if byMode}
 							<div class="keys">
@@ -376,53 +395,21 @@
 		flex: 1;
 		min-width: 0;
 	}
+	.datepick {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 12px;
+	}
+	.hint {
+		margin: 6px 0 0;
+		font-size: 13px;
+		color: var(--ink3);
+	}
 	.map {
 		position: absolute;
 		inset: 0;
 		background: var(--paper);
-	}
-	.bands {
-		display: flex;
-		border: 1px solid var(--ink);
-	}
-	.bands button {
-		flex: 1 1 0;
-		display: flex;
-		flex-direction: column;
-		justify-content: space-between;
-		align-items: center;
-		height: 80px;
-		padding: 8px 0 7px;
-		border: 0;
-		background: transparent;
-		color: var(--ink);
-		font: inherit;
-		font-size: 11px;
-		font-weight: 500;
-		line-height: 1.25;
-		white-space: nowrap;
-		cursor: pointer;
-	}
-	.bands button + button {
-		border-left: 1px solid var(--hair);
-	}
-	.bands button[aria-pressed='true'] {
-		background: var(--ink);
-		color: var(--on-ink);
-	}
-	.bands small {
-		display: block;
-		font-weight: 400;
-		opacity: 0.7;
-	}
-	.bar {
-		display: flex;
-		align-items: flex-end;
-		height: 40px;
-	}
-	.bar span {
-		width: 14px;
-		background: currentColor;
 	}
 	.checks,
 	.keys {

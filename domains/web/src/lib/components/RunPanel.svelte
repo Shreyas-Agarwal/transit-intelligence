@@ -3,6 +3,7 @@
 
 	import DateField from '#lib/components/DateField.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
+	import { city, ensureCity } from '#lib/city.svelte.ts';
 	import { isPublished, published } from '#lib/data/api.ts';
 	import { clock, loadTimetables, weekday, type TimetableInfo } from '#lib/data/comparison.ts';
 	import { formatDate } from '#lib/data/dates.ts';
@@ -97,7 +98,8 @@
 		pin = pinned;
 		// Starts by itself unless the system asks for less motion.
 		playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-		Promise.all([loadTimetables(), published()])
+		ensureCity()
+			.then((chosen) => Promise.all([loadTimetables(), published(chosen.id)]))
 			.then(([found, index]) => {
 				const newest = found[0];
 				if (!newest) throw new Error('There are no timetables to run yet.');
@@ -140,7 +142,7 @@
 		day = null;
 		line = null;
 		error = '';
-		loadDay(date)
+		loadDay(city.id, date)
 			.then((loaded) => {
 				if (ticket === latest) day = loaded;
 			})

@@ -1,35 +1,277 @@
 {
-  "snapshot": "gtfs_fp2026_20261210",
-  "contract_version": "3",
-  "stations": 1580,
-  "edges": 4808,
-  "weight_rows": 132955,
-  "static_snapshots": 9,
-  "first_snapshot": "gtfs_fp2026_20260801",
-  "last_snapshot": "gtfs_fp2026_20261210",
-  "region": {
-    "min_lat": 47.32,
-    "max_lat": 47.46,
-    "min_lon": 8.44,
-    "max_lon": 8.63
+  "zurich": {
+    "city": {
+      "id": "zurich",
+      "name": "Z\u00fcrich",
+      "country": "CH"
+    },
+    "snapshot": "gtfs_fp2026_20261210",
+    "contract_version": "4",
+    "stations": 1355,
+    "edges": 4245,
+    "weight_rows": 118303,
+    "static_snapshots": 9,
+    "first_snapshot": "gtfs_fp2026_20260801",
+    "last_snapshot": "gtfs_fp2026_20261210",
+    "region": {
+      "min_lat": 47.320218,
+      "max_lat": 47.46,
+      "min_lon": 8.448018,
+      "max_lon": 8.625453
+    },
+    "analysis": true,
+    "weak_points": {
+      "walk_m": 250,
+      "stations_cut": 26,
+      "stations": 1316
+    },
+    "delay_date": "2026-12-16",
+    "holds": {
+      "hour": 7,
+      "reaching_nobody": [
+        {
+          "minutes": 5,
+          "share": 0.4991
+        },
+        {
+          "minutes": 8,
+          "share": 0.1366
+        }
+      ]
+    },
+    "delays": true
   },
-  "weak_points": {
-    "walk_m": 250,
-    "stations_cut": 43,
-    "stations": 1528
+  "basel": {
+    "city": {
+      "id": "basel",
+      "name": "Basel",
+      "country": "CH"
+    },
+    "snapshot": "gtfs_fp2026_20261210",
+    "contract_version": "4",
+    "stations": 778,
+    "edges": 2514,
+    "weight_rows": 66277,
+    "static_snapshots": 9,
+    "first_snapshot": "gtfs_fp2026_20260801",
+    "last_snapshot": "gtfs_fp2026_20261210",
+    "region": {
+      "min_lat": 47.519297,
+      "max_lat": 47.589902,
+      "min_lon": 7.55466,
+      "max_lon": 7.634148
+    },
+    "analysis": true,
+    "weak_points": {
+      "walk_m": 250,
+      "stations_cut": 2,
+      "stations": 710
+    },
+    "delay_date": "2026-12-09",
+    "holds": {
+      "hour": 7,
+      "reaching_nobody": [
+        {
+          "minutes": 5,
+          "share": 0.4649
+        },
+        {
+          "minutes": 8,
+          "share": 0.12
+        }
+      ]
+    },
+    "delays": true
   },
-  "delay_date": "2026-12-09",
-  "holds": {
-    "hour": 7,
-    "reaching_nobody": [
-      {
-        "minutes": 5,
-        "share": 0.5345
-      },
-      {
-        "minutes": 8,
-        "share": 0.2094
-      }
-    ]
+  "bern": {
+    "city": {
+      "id": "bern",
+      "name": "Bern",
+      "country": "CH"
+    },
+    "snapshot": "gtfs_fp2026_20261210",
+    "contract_version": "4",
+    "stations": 1024,
+    "edges": 2933,
+    "weight_rows": 75661,
+    "static_snapshots": 9,
+    "first_snapshot": "gtfs_fp2026_20260801",
+    "last_snapshot": "gtfs_fp2026_20261210",
+    "region": {
+      "min_lat": 46.919033,
+      "max_lat": 46.990154,
+      "min_lon": 7.294314,
+      "max_lon": 7.495558
+    },
+    "analysis": true,
+    "weak_points": {
+      "walk_m": 250,
+      "stations_cut": 12,
+      "stations": 922
+    },
+    "delay_date": "2026-12-16",
+    "holds": {
+      "hour": 7,
+      "reaching_nobody": [
+        {
+          "minutes": 5,
+          "share": 0.3843
+        },
+        {
+          "minutes": 8,
+          "share": 0.176
+        }
+      ]
+    },
+    "delays": true
+  },
+  "lausanne": {
+    "city": {
+      "id": "lausanne",
+      "name": "Lausanne",
+      "country": "CH"
+    },
+    "snapshot": "gtfs_fp2026_20261210",
+    "contract_version": "4",
+    "stations": 705,
+    "edges": 1934,
+    "weight_rows": 54390,
+    "static_snapshots": 9,
+    "first_snapshot": "gtfs_fp2026_20260801",
+    "last_snapshot": "gtfs_fp2026_20261210",
+    "region": {
+      "min_lat": 46.454873,
+      "max_lat": 46.602581,
+      "min_lon": 6.583863,
+      "max_lon": 6.720809
+    },
+    "analysis": true,
+    "weak_points": {
+      "walk_m": 250,
+      "stations_cut": 6,
+      "stations": 650
+    },
+    "delay_date": "2026-12-16",
+    "holds": {
+      "hour": 7,
+      "reaching_nobody": [
+        {
+          "minutes": 5,
+          "share": 0.805
+        },
+        {
+          "minutes": 8,
+          "share": 0.5073
+        }
+      ]
+    },
+    "delays": true
+  },
+  "geneve": {
+    "city": {
+      "id": "geneve",
+      "name": "Gen\u00e8ve",
+      "country": "CH"
+    },
+    "snapshot": "gtfs_fp2026_20261210",
+    "contract_version": "4",
+    "stations": 697,
+    "edges": 2047,
+    "weight_rows": 57668,
+    "static_snapshots": 9,
+    "first_snapshot": "gtfs_fp2026_20260801",
+    "last_snapshot": "gtfs_fp2026_20261210",
+    "region": {
+      "min_lat": 46.177774,
+      "max_lat": 46.231886,
+      "min_lon": 6.110232,
+      "max_lon": 6.175845
+    },
+    "analysis": true,
+    "weak_points": {
+      "walk_m": 250,
+      "stations_cut": 2,
+      "stations": 652
+    },
+    "delay_date": "2026-12-16",
+    "holds": {
+      "hour": 7,
+      "reaching_nobody": [
+        {
+          "minutes": 5,
+          "share": 0.6342
+        },
+        {
+          "minutes": 8,
+          "share": 0.3405
+        }
+      ]
+    },
+    "delays": true
+  },
+  "interlaken": {
+    "city": {
+      "id": "interlaken",
+      "name": "Interlaken",
+      "country": "CH"
+    },
+    "snapshot": "gtfs_fp2026_20261210",
+    "contract_version": "4",
+    "stations": 296,
+    "edges": 788,
+    "weight_rows": 18692,
+    "static_snapshots": 9,
+    "first_snapshot": "gtfs_fp2026_20260801",
+    "last_snapshot": "gtfs_fp2026_20261210",
+    "region": {
+      "min_lat": 46.664589,
+      "max_lat": 46.704091,
+      "min_lon": 7.826779,
+      "max_lon": 7.888774
+    },
+    "analysis": true,
+    "weak_points": {
+      "walk_m": 250,
+      "stations_cut": 0,
+      "stations": 268
+    },
+    "delay_date": "2026-12-16",
+    "holds": {
+      "hour": 7,
+      "reaching_nobody": [
+        {
+          "minutes": 5,
+          "share": 0.6947
+        },
+        {
+          "minutes": 8,
+          "share": 0.7099
+        }
+      ]
+    },
+    "delays": true
+  },
+  "switzerland": {
+    "city": {
+      "id": "switzerland",
+      "name": "Switzerland",
+      "country": "CH"
+    },
+    "snapshot": "gtfs_fp2026_20261210",
+    "contract_version": "4",
+    "stations": 27072,
+    "edges": 66368,
+    "weight_rows": 1755991,
+    "static_snapshots": 9,
+    "first_snapshot": "gtfs_fp2026_20260801",
+    "last_snapshot": "gtfs_fp2026_20261210",
+    "region": {
+      "min_lat": 45.81796,
+      "max_lat": 47.80845,
+      "min_lon": 5.95685,
+      "max_lon": 10.49206
+    },
+    "analysis": false,
+    "delays": false
   }
 }

@@ -12,9 +12,10 @@ from fastapi.testclient import TestClient
 from transit_api.main import app
 from transit_api.publish import main
 
-from .test_api import MONDAY, TUESDAY, write_timetable
+from .test_api import MONDAY, TUESDAY, write_city, write_timetable
 
 CONFIG = {
+    "cities": ["alpha"],
     "dates": [str(TUESDAY)],
     "pairs": [
         {"old": str(MONDAY), "new": str(TUESDAY)},
@@ -26,8 +27,10 @@ CONFIG = {
 @pytest.fixture(autouse=True)
 def silver(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("GTFS_S_SILVER_DIR", str(tmp_path / "silver"))
-    write_timetable(tmp_path / "silver", "feed_1")
-    write_timetable(tmp_path / "silver", "feed_2")
+    monkeypatch.setenv("GTFS_S_SILVER_CITY_DIR", str(tmp_path / "city"))
+    for version in ("feed_1", "feed_2"):
+        write_timetable(tmp_path / "silver", version)
+        write_city(tmp_path / "city", "alpha", version, ["A", "B"])
 
 
 def export(tmp_path: Path, config: object = CONFIG, *extra: str) -> int:
@@ -44,24 +47,25 @@ def test_files_are_the_api_responses(tmp_path):
     assert export(tmp_path) == 0
     client = TestClient(app)
     out = tmp_path / "out"
-    run = client.get("/api/vehicles", params={"date": str(TUESDAY)})
-    assert (out / f"run/{TUESDAY}.json").read_bytes() == run.content
+    run = client.get("/api/vehicles", params={"city": "alpha", "date": str(TUESDAY)})
+    assert (out / f"alpha/run/{TUESDAY}.json").read_bytes() == run.content
     for pair in CONFIG["pairs"]:
         old = f"{pair['old']}@feed_1" if "old_timetable" in pair else pair["old"]
-        answer = client.get("/api/compare", params=pair)
-        assert (out / f"compare/{old}__{pair['new']}.json").read_bytes() == answer.content
+        answer = client.get("/api/compare", params={"city": "alpha", **pair})
+        assert (out / f"alpha/compare/{old}__{pair['new']}.json").read_bytes() == answer.content
 
 
 def test_the_index_describes_the_files(tmp_path):
     assert export(tmp_path) == 0
     written = contents(tmp_path / "out")
     index = json.loads(written.pop("index.json"))
-    assert index["format"] == 1
-    assert index["dates"] == [str(TUESDAY)]
+    assert index["format"] == 2
+    (alpha,) = index["cities"]
+    assert (alpha["id"], alpha["dates"]) == ("alpha", [str(TUESDAY)])
     assert index["timetables"] == TestClient(app).get("/api/timetables").json()
-    assert [p["file"] for p in index["pairs"]] == [
-        f"compare/{MONDAY}__{TUESDAY}.json",
-        f"compare/{MONDAY}@feed_1__{MONDAY}.json",
+    assert [p["file"] for p in alpha["pairs"]] == [
+        f"alpha/compare/{MONDAY}__{TUESDAY}.json",
+        f"alpha/compare/{MONDAY}@feed_1__{MONDAY}.json",
     ]
     assert index["files"] == {
         name: {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
@@ -78,12 +82,12 @@ def test_a_second_export_is_identical(tmp_path):
 
 def test_what_is_no_longer_listed_is_removed(tmp_path):
     assert export(tmp_path) == 0
-    assert export(tmp_path, {"dates": [str(MONDAY)], "pairs": []}) == 0
-    assert set(contents(tmp_path / "out")) == {"index.json", f"run/{MONDAY}.json"}
+    assert export(tmp_path, {"cities": ["alpha"], "dates": [str(MONDAY)], "pairs": []}) == 0
+    assert set(contents(tmp_path / "out")) == {"index.json", f"alpha/run/{MONDAY}.json"}
 
 
 def test_a_date_no_timetable_covers_fails(tmp_path, capsys):
-    assert export(tmp_path, {"dates": ["2020-01-01"], "pairs": []}) == 1
+    assert export(tmp_path, {"cities": ["alpha"], "dates": ["2020-01-01"], "pairs": []}) == 1
     assert "No timetable covers 2020-01-01" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
 
@@ -103,13 +107,59 @@ def test_another_folder_is_left_alone(tmp_path):
 
 def test_labels_reach_the_index_and_not_the_query(tmp_path):
     pair = {"old": str(MONDAY), "new": str(TUESDAY), "label": "A week"}
-    config = {"dates": [str(MONDAY)], "pairs": [pair], "labels": {str(MONDAY): "Holiday"}}
+    config = {
+        "cities": ["alpha"],
+        "dates": [str(MONDAY)],
+        "pairs": [pair],
+        "labels": {str(MONDAY): "Holiday"},
+    }
     assert export(tmp_path, config) == 0
     index = json.loads((tmp_path / "out/index.json").read_bytes())
-    assert index["labels"] == {str(MONDAY): "Holiday"}
-    assert index["pairs"][0]["label"] == "A week"
+    assert index["cities"][0]["labels"] == {str(MONDAY): "Holiday"}
+    assert index["cities"][0]["pairs"][0]["label"] == "A week"
 
 
 def test_a_label_needs_its_date(tmp_path, capsys):
-    assert export(tmp_path, {"dates": [], "pairs": [], "labels": {str(MONDAY): "Holiday"}}) == 1
+    assert (
+        export(
+            tmp_path,
+            {"cities": ["alpha"], "dates": [], "pairs": [], "labels": {str(MONDAY): "Holiday"}},
+        )
+        == 1
+    )
     assert "not listed" in capsys.readouterr().err
+
+
+def test_every_city_has_its_own_files_and_the_first_is_the_default(tmp_path):
+    for version in ("feed_1", "feed_2"):
+        write_city(tmp_path / "city", "gamma", version, ["C"])
+    config = {"cities": ["gamma", "alpha"], "dates": [str(TUESDAY)], "pairs": []}
+    assert export(tmp_path, config) == 0
+    written = contents(tmp_path / "out")
+    assert set(written) == {
+        "index.json",
+        f"gamma/run/{TUESDAY}.json",
+        f"alpha/run/{TUESDAY}.json",
+    }
+    index = json.loads(written["index.json"])
+    assert [c["id"] for c in index["cities"]] == ["gamma", "alpha"]
+    assert written[f"gamma/run/{TUESDAY}.json"] != written[f"alpha/run/{TUESDAY}.json"]
+
+
+def test_a_city_dropped_from_the_list_is_removed(tmp_path):
+    for version in ("feed_1", "feed_2"):
+        write_city(tmp_path / "city", "gamma", version, ["C"])
+    both = {"cities": ["alpha", "gamma"], "dates": [str(TUESDAY)], "pairs": []}
+    assert export(tmp_path, both) == 0
+    assert export(tmp_path, {**both, "cities": ["alpha"]}) == 0
+    assert {name.split("/")[0] for name in contents(tmp_path / "out")} == {"index.json", "alpha"}
+
+
+def test_an_unknown_city_fails(tmp_path, capsys):
+    assert export(tmp_path, {**CONFIG, "cities": ["nowhere"]}) == 1
+    assert "No city called nowhere" in capsys.readouterr().err
+
+
+def test_a_city_listed_twice_fails(tmp_path, capsys):
+    assert export(tmp_path, {**CONFIG, "cities": ["alpha", "alpha"]}) == 1
+    assert "once each" in capsys.readouterr().err

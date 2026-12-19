@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+
+	import { city, ensureCity, switchCity } from '#lib/city.svelte.ts';
 	import { toggleTheme } from '#lib/theme.ts';
 
 	// `compact` is the map pages' bar: the full width, and lower, to leave the map room.
@@ -6,6 +9,8 @@
 		compact = false,
 		current
 	}: { compact?: boolean; current?: 'network' | 'analysis' | 'delays' } = $props();
+	// A failure shows on the page's own data; the selector then simply stays out.
+	onMount(() => void ensureCity().catch(() => {}));
 </script>
 
 <header class:compact>
@@ -27,20 +32,36 @@
 				/>
 			</svg>
 			<span class="name">Transit Intelligence</span>
-			{#if compact}<span class="caps">Zurich</span>{/if}
+			{#if compact && city.name}<span class="caps">{city.name}</span>{/if}
 		</a>
 		<nav>
 			<a class="lnk" href="/network" aria-current={current === 'network' ? 'page' : undefined}>
 				Network
 			</a>
-			<a class="lnk" href="/analysis" aria-current={current === 'analysis' ? 'page' : undefined}>
-				Analysis
-			</a>
-			<a class="lnk" href="/delays" aria-current={current === 'delays' ? 'page' : undefined}>
-				Delays
-			</a>
+			{#if city.analysis}
+				<a class="lnk" href="/analysis" aria-current={current === 'analysis' ? 'page' : undefined}>
+					Analysis
+				</a>
+			{/if}
+			{#if city.delays}
+				<a class="lnk" href="/delays" aria-current={current === 'delays' ? 'page' : undefined}>
+					Delays
+				</a>
+			{/if}
 		</nav>
 		<div class="side">
+			{#if city.cities.length > 1}
+				<select
+					class="city"
+					aria-label="City"
+					value={city.id}
+					onchange={(event) => switchCity(event.currentTarget.value)}
+				>
+					{#each city.cities as option (option.id)}
+						<option value={option.id}>{option.name}</option>
+					{/each}
+				</select>
+			{/if}
 			<a class="lnk" href="https://agarwal.systems">agarwal.systems ↗</a>
 			<button type="button" class="theme btn-l" onclick={toggleTheme}>
 				<span class="when-light">Dark mode</span>
@@ -119,6 +140,18 @@
 	}
 	.compact nav {
 		column-gap: 28px;
+	}
+	.city {
+		min-height: 32px;
+		padding: 0 8px;
+		border: 1px solid var(--ink);
+		background: var(--paper);
+		color: var(--ink);
+		font:
+			500 13px 'Inter Tight',
+			system-ui,
+			sans-serif;
+		cursor: pointer;
 	}
 	.theme {
 		min-height: 32px;

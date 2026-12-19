@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from . import silver
@@ -24,6 +25,24 @@ class TimetableInfo(BaseModel):
     version: str
     first_date: dt.date
     last_date: dt.date
+
+
+class Region(BaseModel):
+    min_lat: float
+    max_lat: float
+    min_lon: float
+    max_lon: float
+
+
+class CityInfo(BaseModel):
+    id: str
+    # Set when the city's map files were exported (`export_web`): what the map pages need.
+    name: str | None
+    region: Region | None
+    analysis: bool
+    delays: bool
+    # The timetables that have a view of this city.
+    timetables: list[str]
 
 
 class Side(BaseModel):
@@ -57,6 +76,21 @@ class Line(BaseModel):
     segments_kept: list[tuple[int, int]]
 
 
+class Link(BaseModel):
+    # Station keys, as the exported nodes and edges have them.
+    source: int
+    target: int
+    mode: str
+    trips: int
+
+
+class NetworkDay(BaseModel):
+    city: str
+    date: dt.date
+    timetable: str
+    links: list[Link]
+
+
 class Stop(BaseModel):
     name: str
     lon: float | None
@@ -64,6 +98,7 @@ class Stop(BaseModel):
 
 
 class Comparison(BaseModel):
+    city: str
     old: Side
     new: Side
     stations: list[Stop]
@@ -77,6 +112,72 @@ def list_timetables() -> list[TimetableInfo]:
         TimetableInfo(version=t.version, first_date=t.first_date, last_date=t.last_date)
         for t in silver.timetables()
     ]
+
+
+@app.get("/api/cities")
+def list_cities() -> list[CityInfo]:
+    """The cities that can be asked for, with the timetables each has a view of. Cities with
+    exported map files come first, in the order of the export."""
+    found: dict[str, list[str]] = {}
+    for timetable in silver.timetables():
+        for city in silver.cities(timetable):
+            found.setdefault(city, []).append(timetable.version)
+    exported = silver.exported_cities()
+    ordered = [c for c in exported if c in found] + sorted(c for c in found if c not in exported)
+    return [
+        CityInfo(
+            id=city,
+            name=exported[city].name if city in exported else None,
+            region=Region(**exported[city].region) if city in exported else None,
+            analysis=city in exported and exported[city].analysis,
+            delays=city in exported and exported[city].delays,
+            timetables=found[city],
+        )
+        for city in ordered
+    ]
+
+
+# What `export_web` writes for a city, and nothing else is served.
+MAP_FILES = frozenset(
+    {
+        "meta.json",
+        "nodes.parquet",
+        "edges.parquet",
+        "weights.parquet",
+        "walks.parquet",
+        "contexts.parquet",
+        "cuts.parquet",
+        "delay.json",
+        "delay_calls.parquet",
+        "delay_trips.parquet",
+        "delay_stations.parquet",
+    }
+)
+
+
+@app.get("/api/cities/{city}/files/{name}")
+def city_file(city: str, name: str) -> FileResponse:
+    """One of the map files `export_web` wrote for a city."""
+    if city not in silver.exported_cities() or name not in MAP_FILES:
+        raise HTTPException(404, f"No file {name} for {city}; run export_web")
+    path = silver.export_root() / city / name
+    if not path.is_file():
+        raise HTTPException(404, f"No file {name} for {city}; run export_web")
+    return FileResponse(path)
+
+
+def _inside(timetable: Timetable, city: str) -> frozenset[str]:
+    """The stations inside `city` on this timetable."""
+    inside = silver.inside_stations(timetable, city)
+    if inside is None:
+        if not any(city in silver.cities(t) for t in silver.timetables()):
+            raise HTTPException(404, f"No city called {city}")
+        raise HTTPException(
+            503,
+            f"No view of {city} for {timetable.version}; "
+            f"run `python -m ingestion.transform.city_view {city} --version {timetable.version}`",
+        )
+    return inside
 
 
 def _pick(available: list[Timetable], version: str | None, date: dt.date) -> Timetable:
@@ -103,18 +204,21 @@ def _summary(runs: list[Run], off_route: int) -> DaySummary:
 
 @app.get("/api/compare")
 def compare(
+    city: Annotated[str, Query(description="A city id, as /api/cities lists them")],
     old: Annotated[dt.date, Query(description="The earlier service day")],
     new: Annotated[dt.date, Query(description="The later service day")],
     old_timetable: str | None = None,
     new_timetable: str | None = None,
 ) -> Comparison:
-    """Which lines differ between two service days."""
+    """Which lines of a city differ between two service days."""
     available = silver.timetables()
     if not available:
         raise HTTPException(503, "No Silver timetables found; run the transform first")
     a = _pick(available, old_timetable, old)
     b = _pick(available, new_timetable, new)
-    changes = compare_days(silver.day_runs(a, old), silver.day_runs(b, new))
+    changes = compare_days(
+        silver.day_runs(a, old, _inside(a, city)), silver.day_runs(b, new, _inside(b, city))
+    )
 
     # Sent once each and referred to by position, which keeps the answer small.
     ids: set[str] = set()
@@ -154,10 +258,31 @@ def compare(
 
     lines = [line(change) for change in changes]
     return Comparison(
+        city=city,
         old=Side(date=old, timetable=a.version, trips=sum(x.old.trips for x in lines)),
         new=Side(date=new, timetable=b.version, trips=sum(x.new.trips for x in lines)),
         stations=[Stop(name=known[s].name, lon=known[s].lon, lat=known[s].lat) for s in ordered],
         lines=lines,
+    )
+
+
+@app.get("/api/network")
+def network(
+    city: Annotated[str, Query(description="A city id, as /api/cities lists them")],
+    date: dt.date,
+    timetable: str | None = None,
+) -> NetworkDay:
+    """The trips on each link of a city's network on one calendar day."""
+    available = silver.timetables()
+    if not available:
+        raise HTTPException(503, "No Silver timetables found; run the transform first")
+    chosen = _pick(available, timetable, date)
+    hops = silver.day_hops(chosen, date, _inside(chosen, city))
+    return NetworkDay(
+        city=city,
+        date=date,
+        timetable=chosen.version,
+        links=[Link(**row) for row in hops.iter_rows(named=True)],
     )
 
 
@@ -179,6 +304,7 @@ class VehicleTrip(BaseModel):
 
 
 class Day(BaseModel):
+    city: str
     date: dt.date
     timetable: str
     stations: list[Stop]
@@ -187,15 +313,20 @@ class Day(BaseModel):
 
 
 @app.get("/api/vehicles")
-def vehicles(date: dt.date, timetable: str | None = None) -> Day:
-    """Everything that moves on a calendar day, for the client to animate."""
+def vehicles(
+    city: Annotated[str, Query(description="A city id, as /api/cities lists them")],
+    date: dt.date,
+    timetable: str | None = None,
+) -> Day:
+    """Everything that moves in a city on a calendar day, for the client to animate."""
     available = silver.timetables()
     if not available:
         raise HTTPException(503, "No Silver timetables found; run the transform first")
     chosen = _pick(available, timetable, date)
+    inside = _inside(chosen, city)
     trips = calendar_day(
-        silver.day_trips(chosen, date),
-        silver.day_trips(chosen, date - dt.timedelta(days=1)),
+        silver.day_trips(chosen, date, inside),
+        silver.day_trips(chosen, date - dt.timedelta(days=1), inside),
     )
     ids = {station for trip in trips for station in trip.stations}
     known = silver.stations(chosen, ids)
@@ -226,6 +357,7 @@ def vehicles(date: dt.date, timetable: str | None = None) -> Day:
             )
         )
     return Day(
+        city=city,
         date=date,
         timetable=chosen.version,
         stations=[Stop(name=known[s].name, lon=known[s].lon, lat=known[s].lat) for s in ordered],

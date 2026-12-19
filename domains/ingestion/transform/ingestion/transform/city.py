@@ -33,6 +33,10 @@ class Boundary(Protocol):
         """True where the position in columns `lat` and `lon` is inside."""
         ...
 
+    def bounds(self) -> BoundingBox:
+        """The smallest box around it, for placing a map."""
+        ...
+
     def describe(self) -> dict[str, object]:
         """What the boundary is made of, written into each cached view."""
         ...
@@ -58,6 +62,9 @@ class BoundingBox:
             pl.col(lat).is_between(self.min_lat, self.max_lat)
             & pl.col(lon).is_between(self.min_lon, self.max_lon)
         ).fill_null(False)
+
+    def bounds(self) -> BoundingBox:
+        return self
 
     def describe(self) -> dict[str, object]:
         return {"type": "bbox", **asdict(self)}
@@ -118,6 +125,9 @@ class Polygon:
             .fill_null(False)
         )
 
+    def bounds(self) -> BoundingBox:
+        return self.box
+
     def describe(self) -> dict[str, object]:
         digest = hashlib.sha256(repr(self.polygons).encode()).hexdigest()
         return {"type": "geojson", "file": self.file, "sha256": digest}
@@ -131,6 +141,15 @@ class Union:
 
     def contains(self, lat: str, lon: str) -> pl.Expr:
         return pl.any_horizontal(*(part.contains(lat, lon) for part in self.parts))
+
+    def bounds(self) -> BoundingBox:
+        boxes = [part.bounds() for part in self.parts]
+        return BoundingBox(
+            min(b.min_lat for b in boxes),
+            max(b.max_lat for b in boxes),
+            min(b.min_lon for b in boxes),
+            max(b.max_lon for b in boxes),
+        )
 
     def describe(self) -> dict[str, object]:
         return {"type": "union", "parts": [part.describe() for part in self.parts]}

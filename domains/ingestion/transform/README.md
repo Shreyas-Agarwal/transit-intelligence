@@ -67,8 +67,7 @@ is `4`. In brief:
   reserves is kept as `src_<name>`.
 * **No region.** Silver is national; a city is a view over it (`city.py`, `city_view.py`,
   `cities.toml`, [ADR 0023](../../../docs/architecture/adr/0023-city-list-and-city-view.md)).
-  Until the export and the delay sweeps take a city, `region.py` holds the Zurich box they apply
-  on read.
+  The web export and the delay sweeps take a city too.
 * **Source namespace** (`source.py`): `source_id` (`ch-opentransportdata`, or `GTFS_S_SOURCE_ID`) is in
   every path and hashed into every derived key.
 
@@ -177,8 +176,10 @@ uv run python -m ingestion.transform latest
 uv run python -m ingestion.transform replay
 uv run python -m ingestion.transform --version gtfs_fp2026_20260801   # one specific snapshot
 
-# Export the latest graph for the web app (domains/web). Refuses an outdated or unsuitable snapshot.
-uv run python -m ingestion.transform.export_web \
+# Export a city's view of the latest graph for the web app (domains/web). Refuses an outdated
+# snapshot, or one unsuitable for network construction in that city.
+uv run python -m ingestion.transform.export_web zurich basel bern lausanne geneve interlaken switzerland \
+  --map-only switzerland \
   --out ../../web/static/data --facts ../../web/src/lib/facts.json
 
 # How did the region's timetable change between two transformed snapshots?
@@ -267,10 +268,10 @@ other trip late (`holds`).
 
 ## Delay cascades
 
-`uv run python -m ingestion.transform.cascade_sweep --date 2026-12-09` holds every trip at every
-stop it leaves inside the region between 07:00 and 08:00, once for 3, 5 and 8 minutes, and records
+`uv run python -m ingestion.transform.cascade_sweep --city zurich --date 2026-12-09` holds every trip at every
+stop it leaves inside the city between 07:00 and 08:00, once for 3, 5 and 8 minutes, and records
 what that does to other trips. It reads the latest static Silver snapshot and writes `runs.parquet`,
-`stations.parquet` and `summary.json` to `data/silver/<source_id>/cascade/<snapshot>/<date>-<hour>-<name>/`.
+`stations.parquet` and `summary.json` to `data/silver/<source_id>/cascade/<city>/<snapshot>/<date>-<hour>-<name>/`.
 
 The rules are in `ingestion/transform/cascade.py`. A late vehicle delays others in three ways:
 
@@ -285,13 +286,13 @@ assumptions (`--occupancy`, `--clearance`, `--min-dwell`, `--min-layover`, `--he
 `--name` keeps the outputs apart). Track layout, junctions, signalling, passenger demand and
 dispatching are not modelled, so use the results to compare places and trips, not to predict minutes.
 
-`uv run python -m ingestion.transform.cascade_experiments --date 2026-12-09` runs that sweep for
+`uv run python -m ingestion.transform.cascade_experiments --city zurich --date 2026-12-09` runs that sweep for
 each hour from 06:00 to 22:00, with delays of 10 to 30 minutes at 07:00 and 11:00 as well. It writes
 `runs.parquet`, `stations.parquet` and `experiments.json` to
-`data/silver/<source_id>/cascade/<snapshot>/<date>-experiments/`: the same holds at different hours, early
+`data/silver/<source_id>/cascade/<city>/<snapshot>/<date>-experiments/`: the same holds at different hours, early
 against late along a trip, how the effect grows with the delay, and where delays do the most from
 against where the lateness lands. It takes about seven minutes on three workers.
 
-When experiments exist for the snapshot, `export_web` also writes the Delays page's files:
+When experiments exist for the city and snapshot, `export_web` also writes the Delays page's files:
 `delay_calls.parquet`, `delay_trips.parquet`, `delay_stations.parquet` and `delay.json` (the day of
 the latest experiments, the assumptions and the profiles).

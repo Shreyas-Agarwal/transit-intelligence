@@ -1,4 +1,5 @@
 {
+	"cities": ["zurich", "bern", "lausanne", "geneve", "interlaken"],
 	"dates": [
 		"2026-08-05",
 		"2026-12-06",
@@ -17,24 +18,6 @@
 		{ "old": "2026-12-09", "new": "2026-12-16", "label": "New timetable" },
 		{ "old": "2026-12-08", "new": "2026-12-15", "label": "New timetable" },
 		{ "old": "2026-12-06", "new": "2026-12-13", "label": "New timetable" },
-		{ "old": "2026-08-05", "new": "2026-12-09", "label": "Summer break" },
-		{
-			"old": "2026-12-09",
-			"new": "2026-12-09",
-			"old_timetable": "gtfs_fp2026_20260805",
-			"new_timetable": "gtfs_fp2026_20260808"
-		},
-		{
-			"old": "2026-12-09",
-			"new": "2026-12-09",
-			"old_timetable": "gtfs_fp2026_20260819",
-			"new_timetable": "gtfs_fp2026_20261205"
-		},
-		{
-			"old": "2026-12-09",
-			"new": "2026-12-09",
-			"old_timetable": "gtfs_fp2026_20260801",
-			"new_timetable": "gtfs_fp2026_20261210"
-		}
+		{ "old": "2026-08-05", "new": "2026-12-09", "label": "Summer break" }
 	]
 }

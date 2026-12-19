@@ -55,5 +55,5 @@ export const minutes = (seconds: number, digits = 1) => (seconds / 60).toFixed(d
 /** Names the part of a cut-off group that the data may not show the whole of. */
 export function cutNote(cut: number[], inside: ReadonlySet<number>): string {
 	const beyond = cut.filter((key) => !inside.has(key)).length;
-	return beyond ? `${beyond} beyond the Zurich box: may have other routes` : '';
+	return beyond ? `${beyond} beyond the city: may have other routes` : '';
 }

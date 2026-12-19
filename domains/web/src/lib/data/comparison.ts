@@ -73,8 +73,8 @@ export interface Request {
 	newTimetable: string;
 }
 
-export function loadComparison(request: Request): Promise<Comparison> {
-	const query = new URLSearchParams({ old: request.old, new: request.new });
+export function loadComparison(city: string, request: Request): Promise<Comparison> {
+	const query = new URLSearchParams({ city, old: request.old, new: request.new });
 	if (request.oldTimetable) query.set('old_timetable', request.oldTimetable);
 	if (request.newTimetable) query.set('new_timetable', request.newTimetable);
 	return get(`/api/compare?${query}`);

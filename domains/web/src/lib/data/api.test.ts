@@ -1,18 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const INDEX = {
-	format: 1,
-	dates: ['2026-12-09'],
-	labels: {},
-	pairs: [
-		{ old: '2026-12-09', new: '2026-12-16', file: 'compare/a.json' },
+	format: 2,
+	cities: [
 		{
-			old: '2026-12-09',
-			new: '2026-12-09',
-			old_timetable: 'gtfs_20260805',
-			new_timetable: 'gtfs_20260808',
-			file: 'compare/b.json'
-		}
+			id: 'zurich',
+			dates: ['2026-12-09'],
+			labels: {},
+			pairs: [
+				{ old: '2026-12-09', new: '2026-12-16', file: 'zurich/compare/a.json' },
+				{
+					old: '2026-12-09',
+					new: '2026-12-09',
+					old_timetable: 'gtfs_20260805',
+					new_timetable: 'gtfs_20260808',
+					file: 'zurich/compare/b.json'
+				}
+			]
+		},
+		{ id: 'bern', dates: ['2026-12-10'], labels: {}, pairs: [] }
 	],
 	timetables: [{ version: 'gtfs_20260808', first_date: '2025-12-14', last_date: '2026-12-12' }],
 	hash: 'abc'
@@ -39,9 +45,9 @@ describe('with the API', () => {
 	it('asks for the path as it is', async () => {
 		fetched.mockResolvedValue(reply({ ok: true }));
 		const { get, published } = await import('./api');
-		expect(await get('/api/vehicles?date=2026-12-09')).toEqual({ ok: true });
-		expect(await published()).toBeNull();
-		expect(urls()).toEqual(['/api/vehicles?date=2026-12-09']);
+		expect(await get('/api/vehicles?city=zurich&date=2026-12-09')).toEqual({ ok: true });
+		expect(await published('zurich')).toBeNull();
+		expect(urls()).toEqual(['/api/vehicles?city=zurich&date=2026-12-09']);
 	});
 
 	it('passes on what the API says is wrong', async () => {
@@ -62,23 +68,36 @@ describe('with published files', () => {
 	it('reads the files the index names, reading the index once', async () => {
 		const { get } = await import('./api');
 		expect(await get('/api/timetables')).toEqual(INDEX.timetables);
-		expect(await get('/api/vehicles?date=2026-12-09')).toEqual({
-			from: '/data/published/run/2026-12-09.json?v=abc'
+		expect(await get('/api/vehicles?city=zurich&date=2026-12-09')).toEqual({
+			from: '/data/published/zurich/run/2026-12-09.json?v=abc'
 		});
-		expect(await get('/api/compare?old=2026-12-09&new=2026-12-16')).toEqual({
-			from: '/data/published/compare/a.json?v=abc'
+		expect(await get('/api/compare?city=zurich&old=2026-12-09&new=2026-12-16')).toEqual({
+			from: '/data/published/zurich/compare/a.json?v=abc'
 		});
 		const named =
-			'/api/compare?old=2026-12-09&new=2026-12-09' +
+			'/api/compare?city=zurich&old=2026-12-09&new=2026-12-09' +
 			'&old_timetable=gtfs_20260805&new_timetable=gtfs_20260808';
-		expect(await get(named)).toEqual({ from: '/data/published/compare/b.json?v=abc' });
+		expect(await get(named)).toEqual({
+			from: '/data/published/zurich/compare/b.json?v=abc'
+		});
 		expect(urls().filter((url) => url.endsWith('index.json'))).toHaveLength(1);
 	});
 
+	it('offers each city its own dates', async () => {
+		const { get, published } = await import('./api');
+		expect(await get('/api/vehicles?city=bern&date=2026-12-10')).toEqual({
+			from: '/data/published/bern/run/2026-12-10.json?v=abc'
+		});
+		expect((await published('bern'))?.dates).toEqual(['2026-12-10']);
+		await expect(published('geneve')).rejects.toThrow('not in the published data');
+	});
+
 	it.each([
-		'/api/vehicles?date=2026-12-10',
-		'/api/compare?old=2026-12-16&new=2026-12-09',
-		'/api/compare?old=2026-12-09&new=2026-12-09'
+		'/api/vehicles?city=zurich&date=2026-12-10',
+		'/api/vehicles?date=2026-12-09',
+		'/api/vehicles?city=geneve&date=2026-12-09',
+		'/api/compare?city=zurich&old=2026-12-16&new=2026-12-09',
+		'/api/compare?city=zurich&old=2026-12-09&new=2026-12-09'
 	])('asks for no file that was not published: %s', async (path) => {
 		const { get } = await import('./api');
 		await expect(get(path)).rejects.toThrow('not in the published data');
@@ -96,12 +115,14 @@ describe('with published files', () => {
 		const { get } = await import('./api');
 		await get('/api/timetables');
 		fetched.mockResolvedValueOnce(new Response('<html>', { status: 404 }));
-		await expect(get('/api/vehicles?date=2026-12-09')).rejects.toThrow('could not be loaded');
+		await expect(get('/api/vehicles?city=zurich&date=2026-12-09')).rejects.toThrow(
+			'could not be loaded'
+		);
 	});
 
 	it('refuses a format it does not know', async () => {
-		fetched.mockResolvedValue(reply({ ...INDEX, format: 2 }));
+		fetched.mockResolvedValue(reply({ ...INDEX, format: 1 }));
 		const { published } = await import('./api');
-		await expect(published()).rejects.toThrow('could not be loaded');
+		await expect(published('zurich')).rejects.toThrow('could not be loaded');
 	});
 });

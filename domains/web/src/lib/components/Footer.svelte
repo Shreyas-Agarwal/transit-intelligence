@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { formatDate } from '#lib/data/dates.ts';
-	import facts from '#lib/facts.json';
+	import { city } from '#lib/city.svelte.ts';
+	import { factsFor } from '#lib/facts.ts';
 
-	const snapshot = formatDate(facts.snapshot);
+	const facts = $derived(factsFor(city.id));
+	const snapshot = $derived(formatDate(facts.snapshot));
 </script>
 
 <footer style="border-top:2px solid var(--ink)">
@@ -52,6 +54,6 @@
 		style="max-width:1328px;margin:0 auto;padding:0 clamp(20px,4vw,56px);box-sizing:border-box;display:flex;justify-content:space-between;gap:8px 32px;flex-wrap:wrap;padding-top:16px;padding-bottom:24px;border-top:1px solid var(--hair);font-size:12px;letter-spacing:.12em;text-transform:uppercase;font-weight:500;color:var(--ink3)"
 	>
 		<span>A project by Shreyas Agarwal</span>
-		<span>Zurich · Snapshot {snapshot} · Contract v{facts.contract_version}</span>
+		<span>{city.name || 'Zürich'} · Snapshot {snapshot} · Contract v{facts.contract_version}</span>
 	</div>
 </footer>

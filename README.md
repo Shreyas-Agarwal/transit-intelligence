@@ -131,7 +131,7 @@ Install the toolchain in `mise.toml` (`mise install`), then from the repository 
 ```bash
 mise run ingestion:gtfs-static    # download the latest Swiss static feed into data/bronze
 mise run ingestion:transform      # build Silver and the Zürich network; peaks at about 3 GB of memory
-cd domains/ingestion/transform && uv run python -m ingestion.transform.export_web \
+cd domains/ingestion/transform && uv run python -m ingestion.transform.export_web zurich \
   --out ../../web/static/data --facts ../../web/src/lib/facts.json && cd -
 # for the Delays page, run the experiments first: see the transform README
 mise dev                          # site and API together: http://localhost:5173

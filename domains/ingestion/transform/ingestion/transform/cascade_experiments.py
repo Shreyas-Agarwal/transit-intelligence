@@ -28,6 +28,7 @@ import polars as pl
 
 from .cascade import Assumptions
 from .cascade_sweep import load_peak, sweep
+from .city import City, get_city
 from .silver_paths import cascade_root, silver_root
 
 log = logging.getLogger(__name__)
@@ -175,6 +176,7 @@ def rankings(places: pl.DataFrame, hour: int, count: int = 10) -> dict[str, list
 
 
 def run_day(
+    city: City,
     date: dt.date,
     hours: list[int],
     deep_hours: list[int],
@@ -185,7 +187,7 @@ def run_day(
     all_runs: list[pl.DataFrame] = []
     all_stations: list[pl.DataFrame] = []
     for hour in hours:
-        peak = load_peak(silver, date, hour, assumptions)
+        peak = load_peak(silver, date, hour, assumptions, boundary=city.boundary)
         delays = [*DELAYS_S, *(LONG_DELAYS_S if hour in deep_hours else ())]
         runs, stations = sweep(peak, delays, workers)
         log.info("%02d:00: %d cases", hour, runs.height)
@@ -197,6 +199,7 @@ def run_day(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m ingestion.transform.cascade_experiments")
     parser.add_argument("--date", type=dt.date.fromisoformat, required=True, help="yyyy-mm-dd")
+    parser.add_argument("--city", default="zurich", help="a city id from cities.toml")
     parser.add_argument("--hour", type=int, action="append", dest="hours", help="repeatable")
     parser.add_argument("--deep-hour", type=int, action="append", dest="deep_hours")
     parser.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 1))
@@ -206,16 +209,18 @@ def main(argv: list[str] | None = None) -> int:
     hours = args.hours or list(HOURS)
     deep_hours = [h for h in args.deep_hours or DEEP_HOURS if h in hours]
     assumptions = Assumptions()
-    runs, stations = run_day(args.date, hours, deep_hours, args.workers, assumptions)
+    city = get_city(args.city)
+    runs, stations = run_day(city, args.date, hours, deep_hours, args.workers, assumptions)
 
     silver = silver_root() / "latest"
     names = pl.read_parquet(silver / "stations.parquet").select("station_id", "station_name")
     places = by_station(runs, stations).join(names, on="station_id")
-    out = cascade_root() / silver.resolve().name / f"{args.date}-experiments"
+    out = cascade_root(city.id) / silver.resolve().name / f"{args.date}-experiments"
     out.mkdir(parents=True, exist_ok=True)
     runs.write_parquet(out / "runs.parquet")
     places.write_parquet(out / "stations.parquet")
     results = {
+        "city": city.id,
         "snapshot": silver.resolve().name,
         "date": str(args.date),
         "assumptions": asdict(assumptions),

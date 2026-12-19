@@ -34,8 +34,8 @@ adding a namespace later would re-key every Silver table and the identity map.
   `crossing_*`, `mixed_routes` and `trip_ids`.
 * `trips`, `routes`, `stations`, `calendar`, `calendar_dates`, `agencies`, `frequencies`,
   `service_days` and `identity_map` cover the whole feed.
-* A city is a view over national Silver, applied at request time (Sprint 07, Objective 4). Until it
-  exists, `region.py` holds the Zurich box for the web export and the delay sweeps, which apply it on read.
+* A city is a view over national Silver ([ADR 0023](0023-city-list-and-city-view.md)); the web
+  export and the delay sweeps take a city.
 * Graph nodes are the stations at least one trip calls at. The `external` cut of ADR 0015 no longer
   exists: every hop between two stations is an edge.
 
@@ -68,7 +68,7 @@ suitability returns with the city view.
 * A national run holds one bucket of `stop_times` at a time. The measured peak is recorded in the closure
   report of the sprint.
 * Contract 3 Silver is not readable by contract 4 code and is kept only until the Zurich parity check.
-* The web export, the delay sweeps and the timetable comparer still describe Zurich through `region.py`;
-  they are rebuilt on the city view in Objectives 4 and 5. The comparer reads the whole `stop_times`
+* The web export and the delay sweeps take a city ([ADR 0023](0023-city-list-and-city-view.md)).
+  The timetable comparer is rebuilt on the city view in Objective 5. The comparer reads the whole `stop_times`
   and is only fit for a small feed until then.
 * Existing keys, aliases in `identity_aliases.csv` aside, are not comparable with contract 3 keys.

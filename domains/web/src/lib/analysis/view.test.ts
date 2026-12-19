@@ -38,6 +38,6 @@ it('ranks the most central station first, ties by key', () => {
 it('words shares, times and groups that reach outside the box', () => {
 	expect(percent(0.0304)).toBe('3.0%');
 	expect(minutes(84)).toBe('1.4');
-	expect(cutNote([1, 2, 3], new Set([1]))).toBe('2 beyond the Zurich box: may have other routes');
+	expect(cutNote([1, 2, 3], new Set([1]))).toBe('2 beyond the city: may have other routes');
 	expect(cutNote([1], new Set([1]))).toBe('');
 });

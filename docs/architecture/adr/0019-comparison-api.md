@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, amended by [ADR 0020](0020-static-published-dataset.md)
+Accepted, amended by [ADR 0020](0020-static-published-dataset.md) and [ADR 0023](0023-city-list-and-city-view.md)
 
 ## Date
 
@@ -56,7 +56,27 @@ use. Without that floor, one depot run marked a line as rerouted.
 A line is **added**, **removed**, **route changed** (different regular route), **times changed**
 (same regular route, different trips) or **unchanged**. The map draws regular routes only.
 
-### 5. The site reaches it under `/api`
+### 5. A day is a day of one city
+
+Added in Sprint 07. `/api/compare` and `/api/vehicles` take a `city`, a city id of
+[ADR 0023](0023-city-list-and-city-view.md), and answer for the trips of the journey patterns that
+call at one of its inside stations, whole, so a trip keeps the calls it makes outside the city.
+`city` has no default. `/api/cities` lists the cities and the timetables each has a view of.
+
+The API reads contract 4: `trip_times` and `pattern_stops`, never the national `stop_times`, and
+the inside stations from the city's view (`nodes.parquet`). It does not build a view; for a
+timetable with none it answers 503 and names the command. It still imports nothing from the
+ingestion domain.
+
+The API also serves a city's map files, the ones `export_web` writes, at
+`/api/cities/<city>/files/<name>`, and lists the cities that have them. A named list of files
+is served and nothing else. `/api/network` counts the trips on each link of a city on one date,
+from the journey patterns, so the Network page can show a day and not only the typical weekday. The live site reads every page's data this way, for every city that has
+been exported, and offers every date the timetables cover. Only the published site
+([ADR 0020](0020-static-published-dataset.md)) is limited to a chosen set; how that deploys with
+several cities is not decided (the five cities' run files alone are 47 MB for seven dates).
+
+### 6. The site reaches it under `/api`
 
 The same origin as the pages, through the dev server's proxy locally.
 
