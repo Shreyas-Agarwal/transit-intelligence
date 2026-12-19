@@ -237,6 +237,20 @@
 								</span>
 							{/each}
 						</div>
+						<div class="keys">
+							<span class="key">
+								<svg width="36" height="12" aria-hidden="true">
+									<path d="M0 6H36" style="stroke: var(--w1); stroke-width: 2" />
+									<path
+										d="M16 2l5 4-5 4"
+										style="stroke: var(--ink); fill: none; stroke-width: 1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+									/>
+								</svg>
+								One way, or busier one way (zoom in)
+							</span>
+						</div>
 						{#if byMode}
 							<div class="keys">
 								{#each modeKeys as slot (slot)}

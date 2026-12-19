@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Edge, Station } from '../data/network';
-import { buildDots, buildLines, laneOffsets, modeSlot, weightClass, type Line } from './weights';
+import {
+	buildDots,
+	buildLines,
+	direction,
+	laneOffsets,
+	modeSlot,
+	weightClass,
+	type Line
+} from './weights';
 
 const edge = (key: number, source: number, target: number, mode = 'tram'): Edge => ({
 	key,
@@ -99,4 +107,18 @@ describe('laneOffsets', () => {
 
 it('draws an unlisted mode as other', () => {
 	expect([modeSlot('tram'), modeSlot('metro')]).toEqual(['tram', 'other']);
+});
+
+describe('direction', () => {
+	it.each([
+		[5, 0, 1],
+		[0, 5, -1],
+		[10, 7, 1],
+		[7, 10, -1],
+		[10, 9, 0],
+		[6, 6, 0],
+		[0, 0, 0]
+	])('%s trips one way and %s the other point %s', (forward, backward, expected) => {
+		expect(direction({ forward, backward })).toBe(expected);
+	});
 });
