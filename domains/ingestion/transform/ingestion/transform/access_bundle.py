@@ -3,8 +3,10 @@
 The engine (`domains/ingestion/extract/access`, Rust) does no joins. This module prepares what it
 needs, flat, for one date:
 
-* `stations.parquet`: `station_idx`, `station_id`, `place_idx`, `lat`, `lon`. The index is the
-  position in the sorted station ids, so a result refers to a station by a small number.
+* `stations.parquet`: `station_idx`, `station_id`, `place_idx`, `lat`, `lon`, `dest`. The index is
+  the position in the sorted station ids, so a result refers to a station by a small number. `dest`
+  is whether the station's place counts as a destination: its centre is in Switzerland. Foreign
+  stations carry journeys but are not counted as places reached.
 * `routes.parquet`: `route_key` (the station pattern), `position`, `station_idx`. The ordered
   stations of each route. Trips of one route call at the same stations in the same order.
 * `trips.parquet`: `route_key`, `mode` (index into `meta.json` modes), `trip_id`, `arrival_secs`
@@ -34,6 +36,7 @@ from pathlib import Path
 
 import polars as pl
 
+from .access_geo import locate
 from .silver_paths import access_root, graph_root, silver_root
 
 logger = logging.getLogger(__name__)
@@ -67,9 +70,11 @@ def build_bundle(version: str, date: dt.date, out: Path | None = None) -> Path:
 
     nodes = pl.read_parquet(graph / "nodes.parquet").sort("station_id")
     places = pl.read_parquet(graph / "places.parquet").sort("place_id").with_row_index("place_idx")
+    _, place_in_ch = locate(places["place_lat"], places["place_lon"])
+    places = places.with_columns(place_in_ch.alias("dest"))
     stations = (
         nodes.join(pl.read_parquet(graph / "station_place.parquet"), on="station_id")
-        .join(places.select("place_id", "place_idx"), on="place_id")
+        .join(places.select("place_id", "place_idx", "dest"), on="place_id")
         .sort("station_id")
         .with_row_index("station_idx")
         .select(
@@ -78,6 +83,7 @@ def build_bundle(version: str, date: dt.date, out: Path | None = None) -> Path:
             "place_idx",
             pl.col("station_lat").alias("lat"),
             pl.col("station_lon").alias("lon"),
+            "dest",
         )
     )
     stations.write_parquet(tmp / "stations.parquet")
@@ -193,6 +199,7 @@ def build_bundle(version: str, date: dt.date, out: Path | None = None) -> Path:
         "modes": modes,
         "stations": stations.height,
         "places": places.height,
+        "destination_places": int(places["dest"].sum()),
         "routes": route_stops["route_key"].n_unique(),
         "trips": trips_out.height,
         "transfers": transfers.height,

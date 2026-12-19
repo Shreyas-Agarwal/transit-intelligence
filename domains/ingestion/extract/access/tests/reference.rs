@@ -269,6 +269,7 @@ fn a_later_foot_arrival_can_beat_an_earlier_vehicle_arrival() {
     let stops_b = Arc::new(vec![1, 3]);
     let input = Input {
         place_of: vec![0, 1, 2, 3],
+        place_dest: vec![],
         lat: vec![47.0; 4],
         lon: vec![8.0; 4],
         modes: vec!["rail".into(), "bus".into()],
@@ -352,6 +353,97 @@ fn more_rounds_and_a_wider_horizon_never_make_an_arrival_later() {
                     "station {s} reached at {a} beyond the horizon"
                 );
             }
+        }
+    }
+}
+
+/// The places each departure reaches within each τ, by the reference search.
+fn reference_places(
+    input: &Input,
+    origin: u32,
+    departures: &[i32],
+    change: i32,
+    taus: &[i32],
+) -> (Vec<Vec<u32>>, Vec<Vec<u32>>) {
+    let own = input.place_of[origin as usize];
+    let n_places = input.place_of.iter().max().map_or(0, |m| *m as usize + 1);
+    let counts_as_destination = |p: usize| input.place_dest.is_empty() || input.place_dest[p];
+    let mut per_tau_hits = vec![vec![0u8; n_places]; taus.len()];
+    let mut counts = Vec::new();
+    for &d in departures {
+        let arrivals = reference(input, origin, d, change, d + 5400, u32::MAX);
+        let mut best = vec![NEVER; n_places];
+        for (s, &a) in arrivals.iter().enumerate() {
+            let p = input.place_of[s] as usize;
+            best[p] = best[p].min(a);
+        }
+        let mut row = vec![0u32; taus.len()];
+        for (p, &a) in best.iter().enumerate() {
+            if a == NEVER || p as u32 == own || !counts_as_destination(p) {
+                continue;
+            }
+            for (i, &tau) in taus.iter().enumerate() {
+                if a - d <= tau {
+                    row[i] += 1;
+                    per_tau_hits[i][p] += 1;
+                }
+            }
+        }
+        counts.push(row);
+    }
+    let need = departures.len().div_ceil(2) as u8;
+    let typical = per_tau_hits
+        .iter()
+        .map(|hits| {
+            hits.iter()
+                .enumerate()
+                .filter(|(_, h)| **h >= need)
+                .map(|(p, _)| p as u32)
+                .collect()
+        })
+        .collect();
+    (counts, typical)
+}
+
+#[test]
+fn the_profile_over_a_window_equals_the_reference_counts_and_typical_places() {
+    use access::{Work, profile};
+    let taus = [600, 1800, 3600];
+    for seed in 1..=150u64 {
+        let mut rng = Rng(seed.wrapping_mul(0xA24B_AED4_963E_E407) | 1);
+        // Several stations to a place, as in the real data.
+        let mut input = random_input(&mut rng);
+        let n = input.place_of.len();
+        input.place_of = (0..n as u32).map(|s| s / 2).collect();
+        // Some places do not count as destinations (the foreign ones).
+        input.place_dest = (0..n.div_ceil(2)).map(|_| rng.below(4) != 0).collect();
+        let tt = Timetable::build(input.clone());
+        let change = rng.range(0, 240);
+        let start = rng.range(6 * 3600, 9 * 3600);
+        let departures: Vec<i32> = (0..5).map(|i| start + i * 300).collect();
+        let params = Params {
+            max_rounds: 20,
+            horizon_s: 5400,
+            change_s: change,
+            mode_mask: u32::MAX,
+        };
+        let mut scratch = Scratch::new(&tt, 20);
+        let mut work = Work::new(&tt, taus.len());
+        let need = 3;
+        for origin in 0..n as u32 {
+            let got = profile(
+                &tt,
+                &mut scratch,
+                &mut work,
+                origin,
+                &departures,
+                params,
+                &taus,
+                need,
+            );
+            let (counts, typical) = reference_places(&input, origin, &departures, change, &taus);
+            assert_eq!(got.counts, counts, "seed {seed} origin {origin}");
+            assert_eq!(got.typical, typical, "seed {seed} origin {origin}");
         }
     }
 }

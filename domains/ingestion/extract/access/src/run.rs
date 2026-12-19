@@ -6,8 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use access::raptor::{query, reach_by_place};
-use access::{Params, Scratch, Timetable, load};
+use access::{Params, Scratch, Timetable, Work, load, profile};
 use anyhow::Result;
 use arrow_array::{ArrayRef, Int32Array, RecordBatch, UInt32Array};
 use arrow_schema::{DataType, Field, Schema};
@@ -32,6 +31,14 @@ struct Row {
     depart: i32,
     counts: Vec<u32>,
     reached: u32,
+}
+
+/// Per thread: the rows, each origin's typical counts, and how often each place was a typical
+/// destination.
+struct Part {
+    rows: Vec<Row>,
+    typical: Vec<(u32, Vec<u32>)>,
+    destinations: Vec<Vec<u32>>,
 }
 
 fn peak_memory_kb() -> u64 {
@@ -72,37 +79,71 @@ pub fn run(job: &Job) -> Result<()> {
     let per = origins.len().div_ceil(threads);
 
     let queries_started = Instant::now();
-    let mut rows: Vec<Row> = Vec::with_capacity(origins.len() * departures.len());
+    // A place is a typical destination of an origin if it is reached at no fewer than half of the
+    // departures.
+    let need = u8::try_from(departures.len().div_ceil(2)).unwrap_or(u8::MAX);
+    let mut parts: Vec<Part> = Vec::new();
     std::thread::scope(|scope| {
         let handles: Vec<_> = origins
             .chunks(per.max(1))
-            .map(|part| {
+            .map(|chunk| {
                 let (tt, departures) = (&tt, &departures);
                 scope.spawn(move || {
                     let mut scratch = Scratch::new(tt, params.max_rounds);
-                    let mut places = Vec::new();
-                    let mut out = Vec::new();
-                    for &o in part {
-                        for &d in departures {
-                            query(tt, &mut scratch, o, d, params);
-                            let counts = reach_by_place(tt, &scratch, o, d, &TAUS, &mut places);
-                            let reached = scratch.reached().count() as u32;
-                            out.push(Row {
+                    let mut work = Work::new(tt, TAUS.len());
+                    let mut part = Part {
+                        rows: Vec::new(),
+                        typical: Vec::new(),
+                        destinations: vec![vec![0u32; tt.n_places]; TAUS.len()],
+                    };
+                    for &o in chunk {
+                        let p = profile(
+                            tt,
+                            &mut scratch,
+                            &mut work,
+                            o,
+                            departures,
+                            params,
+                            &TAUS,
+                            need,
+                        );
+                        for (d, &depart) in departures.iter().enumerate() {
+                            part.rows.push(Row {
                                 origin: o,
-                                depart: d,
-                                counts,
-                                reached,
+                                depart,
+                                counts: p.counts[d].clone(),
+                                reached: p.reached[d],
                             });
                         }
+                        part.typical
+                            .push((o, p.typical.iter().map(|l| l.len() as u32).collect()));
+                        for (i, places) in p.typical.iter().enumerate() {
+                            for &place in places {
+                                part.destinations[i][place as usize] += 1;
+                            }
+                        }
                     }
-                    out
+                    part
                 })
             })
             .collect();
         for h in handles {
-            rows.extend(h.join().expect("worker panicked"));
+            parts.push(h.join().expect("worker panicked"));
         }
     });
+    let mut rows: Vec<Row> = Vec::with_capacity(origins.len() * departures.len());
+    let mut typical: Vec<(u32, Vec<u32>)> = Vec::with_capacity(origins.len());
+    let mut destinations = vec![vec![0u32; tt.n_places]; TAUS.len()];
+    for part in parts {
+        rows.extend(part.rows);
+        typical.extend(part.typical);
+        for (total, add) in destinations.iter_mut().zip(part.destinations) {
+            for (t, a) in total.iter_mut().zip(add) {
+                *t += a;
+            }
+        }
+    }
+    typical.sort_by_key(|t| t.0);
     let queries_took = queries_started.elapsed();
     rows.sort_by_key(|r| (r.origin, r.depart));
 
@@ -139,6 +180,42 @@ pub fn run(job: &Job) -> Result<()> {
     writer.close()?;
     std::fs::rename(&tmp, job.out.join("samples.parquet"))?;
 
+    let mut fields = vec![Field::new("origin_idx", DataType::UInt32, false)];
+    for tau in TAUS {
+        fields.push(Field::new(
+            format!("typical{}", tau / 60),
+            DataType::UInt32,
+            false,
+        ));
+    }
+    let mut columns: Vec<ArrayRef> = vec![Arc::new(UInt32Array::from_iter_values(
+        typical.iter().map(|t| t.0),
+    ))];
+    for i in 0..TAUS.len() {
+        columns.push(Arc::new(UInt32Array::from_iter_values(
+            typical.iter().map(|t| t.1[i]),
+        )));
+    }
+    write_table(&job.out.join("typical.parquet"), fields, columns)?;
+
+    let mut fields = vec![Field::new("place_idx", DataType::UInt32, false)];
+    for tau in TAUS {
+        fields.push(Field::new(
+            format!("a{}", tau / 60),
+            DataType::UInt32,
+            false,
+        ));
+    }
+    let mut columns: Vec<ArrayRef> = vec![Arc::new(UInt32Array::from_iter_values(
+        0..tt.n_places as u32,
+    ))];
+    for counts in &destinations {
+        columns.push(Arc::new(UInt32Array::from_iter_values(
+            counts.iter().copied(),
+        )));
+    }
+    write_table(&job.out.join("destinations.parquet"), fields, columns)?;
+
     let diagnostics = serde_json::json!({
         "snapshot": meta.snapshot,
         "date": meta.date,
@@ -148,6 +225,7 @@ pub fn run(job: &Job) -> Result<()> {
         "departures": departures.len(),
         "origins": origins.len(),
         "queries": rows.len(),
+        "typical_need": need,
         "rounds": job.rounds,
         "mode_mask": job.modes,
         "threads": threads,
@@ -164,5 +242,16 @@ pub fn run(job: &Job) -> Result<()> {
         serde_json::to_string_pretty(&diagnostics)? + "\n",
     )?;
     println!("{}", serde_json::to_string_pretty(&diagnostics)?);
+    Ok(())
+}
+
+fn write_table(path: &std::path::Path, fields: Vec<Field>, columns: Vec<ArrayRef>) -> Result<()> {
+    let schema = Arc::new(Schema::new(fields));
+    let batch = RecordBatch::try_new(Arc::clone(&schema), columns)?;
+    let tmp = path.with_extension("parquet.tmp");
+    let mut writer = ArrowWriter::try_new(File::create(&tmp)?, schema, None)?;
+    writer.write(&batch)?;
+    writer.close()?;
+    std::fs::rename(&tmp, path)?;
     Ok(())
 }
