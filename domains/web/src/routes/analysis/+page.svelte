@@ -22,6 +22,7 @@
 	import Segmented from '#lib/components/Segmented.svelte';
 	import { formatDate } from '#lib/data/dates.ts';
 	import { BAND_CHOICES, type Band } from '#lib/data/filters.ts';
+	import { ensureCity } from '#lib/city.svelte.ts';
 	import { loadNetwork, type AnalysisData, type Network } from '#lib/data/network.ts';
 	import {
 		EMPTY_DRAWING,
@@ -314,7 +315,8 @@
 		let map: NetworkMap | undefined;
 		let opened: Network | undefined;
 		analysis = startAnalysis();
-		loadNetwork()
+		ensureCity()
+			.then((chosen) => loadNetwork(chosen.id))
 			.then(async (found) => {
 				opened = found;
 				const extra = await found.analysis();

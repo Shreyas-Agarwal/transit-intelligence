@@ -22,11 +22,16 @@ The map reads `static/data/`, which is not committed. From `domains/ingestion/tr
 transform run:
 
 ```bash
-uv run python -m ingestion.transform.export_web zurich \
+uv run python -m ingestion.transform.export_web zurich bern lausanne geneve interlaken \
   --out ../../web/static/data --facts ../../web/src/lib/facts.json
 ```
 
-`src/lib/facts.json` is committed: the home page is built from it.
+Each city gets a folder, and `cities.json` lists them in the order given, the first being the
+site's default. The site reads them through the API (`/api/cities/<city>/files/<name>`), so the
+API must be running, and a city chosen in the header opens every page on that city. A static build
+reads the folders directly.
+
+`src/lib/facts.json` is committed, by city: the home page is built from it.
 
 The Delays page also needs the delay experiments of the same snapshot to have been run before the
 export (see [the transform's README](../ingestion/transform/README.md#delay-cascades)). It simulates
@@ -37,7 +42,7 @@ delays (held up by the held trip) from tertiary ones and those further on.
 The analysis page reads the same export; see [network resilience](../../docs/design/network-resilience.md)
 and [delay cascades](../../docs/design/delay-cascade.md).
 
-## Compare and Run without the API
+## Compare and Run without the API (the published site)
 
 The public site has no server ([ADR 0020](../../docs/architecture/adr/0020-static-published-dataset.md)).
 Built with `PUBLIC_DATA_MODE=static`, Compare and Run read the files in `static/data/published/`

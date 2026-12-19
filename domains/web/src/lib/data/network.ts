@@ -20,6 +20,7 @@ import {
 	type Day
 } from '../analysis/queries';
 import type { ContextRow, CutRow } from '../analysis/view';
+import { dataBase } from './cities';
 import { bandRates, bandTotalsQuery, tripsQuery, type Band, type Filters } from './filters';
 
 export interface Station {
@@ -90,7 +91,7 @@ export interface DelayData {
 	stations: Place[];
 }
 
-const CONTRACT_VERSION = '3';
+const CONTRACT_VERSION = '4';
 const FILES = ['nodes.parquet', 'edges.parquet', 'weights.parquet'];
 const ANALYSIS_FILES = ['walks.parquet', 'contexts.parquet', 'cuts.parquet'];
 const DELAY_FILES = ['delay_calls.parquet', 'delay_trips.parquet', 'delay_stations.parquet'];
@@ -101,7 +102,9 @@ async function download(base: string, file: string): Promise<Response> {
 	return response;
 }
 
-export async function loadNetwork(base = '/data'): Promise<Network> {
+/** The network of one city, as `export_web` wrote it. */
+export async function loadNetwork(city: string): Promise<Network> {
+	const base = dataBase(city);
 	// Loaded here, not at the top: its Node build fails when the pages are prerendered.
 	const duckdb = await import('@duckdb/duckdb-wasm');
 	const meta = (await (await download(base, 'meta.json')).json()) as Meta;

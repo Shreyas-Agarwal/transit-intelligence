@@ -6,13 +6,16 @@
 	import Footer from '#lib/components/Footer.svelte';
 	import Header from '#lib/components/Header.svelte';
 	import HeroNetwork from '#lib/components/HeroNetwork.svelte';
-	import facts from '#lib/facts.json';
+	import { city } from '#lib/city.svelte.ts';
+	import { factsFor } from '#lib/facts.ts';
 
-	const snapshot = formatDate(facts.snapshot);
+	const facts = $derived(factsFor(city.id));
+	const snapshot = $derived(formatDate(facts.snapshot));
 	const count = (n: number) => n.toLocaleString('en');
 	const repo = 'https://github.com/Shreyas-Agarwal/transit-intelligence/blob/main/docs';
-	const { weak_points: weak, holds } = facts;
-	const holdHour = `${String(holds.hour).padStart(2, '0')}:00`;
+	const weak = $derived(facts.weak_points);
+	const holds = $derived(facts.holds);
+	const holdHour = $derived(`${String(holds.hour).padStart(2, '0')}:00`);
 
 	let hero: HeroNetwork;
 	let paused = $state(false);
@@ -45,7 +48,7 @@
 				<div
 					style="display:flex;gap:8px 24px;flex-wrap:wrap;font-size:12px;letter-spacing:.12em;text-transform:uppercase;font-weight:500;color:var(--ink3)"
 				>
-					<span>Zurich</span><span>Snapshot {snapshot}</span><span>
+					<span>{city.name || 'Zürich'}</span><span>Snapshot {snapshot}</span><span>
 						Contract v{facts.contract_version}
 					</span><span>Version 1.2.0</span>
 				</div>
@@ -69,8 +72,8 @@
 					</p>
 				</div>
 				<p style="margin:28px 0 0;max-width:460px;font-size:18px;line-height:1.5;color:var(--ink2)">
-					Transit Intelligence models Zurich’s public transport as a weighted network. Explore the
-					timetable, find its weak points and see how one held vehicle delays others.
+					Transit Intelligence models the public transport of {city.name || 'Zürich'} as a weighted network.
+					Explore the timetable, find its weak points and see how one held vehicle delays others.
 				</p>
 				<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:32px">
 					<a

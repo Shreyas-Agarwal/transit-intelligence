@@ -68,6 +68,13 @@ the inside stations from the city's view (`nodes.parquet`). It does not build a 
 timetable with none it answers 503 and names the command. It still imports nothing from the
 ingestion domain.
 
+The API also serves a city's map files, the ones `export_web` writes, at
+`/api/cities/<city>/files/<name>`, and lists the cities that have them. A named list of files
+is served and nothing else. The live site reads every page's data this way, for every city that has
+been exported, and offers every date the timetables cover. Only the published site
+([ADR 0020](0020-static-published-dataset.md)) is limited to a chosen set; how that deploys with
+several cities is not decided (the five cities' run files alone are 47 MB for seven dates).
+
 ### 6. The site reaches it under `/api`
 
 The same origin as the pages, through the dev server's proxy locally.

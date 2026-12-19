@@ -26,8 +26,8 @@ export interface Day {
 	trips: VehicleTrip[];
 }
 
-export function loadDay(date: string): Promise<Day> {
-	return get(`/api/vehicles?${new URLSearchParams({ date })}`);
+export function loadDay(city: string, date: string): Promise<Day> {
+	return get(`/api/vehicles?${new URLSearchParams({ city, date })}`);
 }
 
 export interface Vehicle {

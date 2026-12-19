@@ -27,7 +27,11 @@ uv run python -m ingestion.transform --version <snapshot>
 ## Endpoints
 
 - `GET /api/timetables`: the publications and the dates each covers.
-- `GET /api/cities`: the city ids, each with the timetables that have a view of it.
+- `GET /api/cities`: the city ids, each with the timetables that have a view of it, and, where
+  its map files were exported, its name and the box its map opens on.
+- `GET /api/cities/<id>/files/<name>`: one of the files `export_web` wrote for a city (nodes,
+  edges, weights, walks, contexts, cuts, the delay files, `meta.json`); nothing else is served.
+  They are read from `domains/web/static/data`, or `GTFS_S_WEB_DATA_DIR`.
 - `GET /api/compare?city=<id>&old=YYYY-MM-DD&new=YYYY-MM-DD`: the city's lines on each day and how
   they differ. `old_timetable` and `new_timetable` name a publication.
 - `GET /api/vehicles?city=<id>&date=YYYY-MM-DD`: every trip of the city on the road that day, with
@@ -43,14 +47,15 @@ root:
 mise run publish:data
 ```
 
-[published.config.json](../web/published.config.json) names the `city` and lists the dates and comparison pairs. A pair
+[published.config.json](../web/published.config.json) names the `cities`, which share the dates and comparison pairs. A pair
 may name a publication on either side with `old_timetable` and `new_timetable`. Dates and pairs may
 carry labels for the site, which opens on the first pair. The output goes to
 `domains/web/static/data/published`, which is not committed:
 
-- `run/<date>.json`: the body of `/api/vehicles`.
-- `compare/<old>__<new>.json`: the body of `/api/compare`; a named publication follows its date
-  after `@`.
-- `index.json`: the format number, what was published, and each file's size and SHA-256.
+- `<city>/run/<date>.json`: the body of `/api/vehicles`.
+- `<city>/compare/<old>__<new>.json`: the body of `/api/compare`; a named publication follows its
+  date after `@`.
+- `index.json`: the format number, what was published for each city, and each file's size and
+  SHA-256.
 
 The command prints every file's size and writes nothing above 70 MB in total (`--max-mb`).

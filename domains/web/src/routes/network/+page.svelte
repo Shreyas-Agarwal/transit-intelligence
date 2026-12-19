@@ -16,6 +16,7 @@
 	} from '#lib/data/filters.ts';
 	import type { Diff } from '#lib/data/comparison.ts';
 	import { formatDate } from '#lib/data/dates.ts';
+	import { ensureCity } from '#lib/city.svelte.ts';
 	import { loadNetwork, type Network } from '#lib/data/network.ts';
 	import { NetworkMap, type Hover } from '#lib/map/NetworkMap.ts';
 	import { buildDots, buildLines, CLASS_BREAKS, MODES, modeSlot } from '#lib/map/weights.ts';
@@ -69,7 +70,8 @@
 		const wanted = new URLSearchParams(location.search).get('view');
 		view = VIEWS.find((v) => v.id === wanted)?.id ?? 'network';
 		let gone = false;
-		loadNetwork()
+		ensureCity()
+			.then((chosen) => loadNetwork(chosen.id))
 			.then((loaded) => {
 				if (gone) return loaded.close();
 				map = new NetworkMap(container, loaded.meta.region, (h) => (hover = h));

@@ -6,7 +6,7 @@
 import type { TimetableInfo } from './comparison';
 
 const BASE = '/data/published';
-const FORMAT = 1;
+const FORMAT = 2;
 
 export interface PublishedPair {
 	old: string;
@@ -17,11 +17,17 @@ export interface PublishedPair {
 	file: string;
 }
 
-export interface PublishedIndex {
-	format: number;
+/** What one city offers in the published data. */
+export interface PublishedCity {
+	id: string;
 	dates: string[];
 	labels: Record<string, string>;
 	pairs: PublishedPair[];
+}
+
+export interface PublishedIndex {
+	format: number;
+	cities: PublishedCity[];
 	timetables: TimetableInfo[];
 	hash: string;
 }
@@ -45,9 +51,12 @@ async function request<T>(url: string, failure: string): Promise<T> {
 const UNREADABLE = 'The published data could not be loaded.';
 let index: Promise<PublishedIndex> | undefined;
 
-/** What the public site offers; `null` when the API answers instead. */
-export function published(): Promise<PublishedIndex | null> {
-	return isPublished() ? loadIndex() : Promise.resolve(null);
+/** What the public site offers for a city; `null` when the API answers instead. */
+export async function published(city: string): Promise<PublishedCity | null> {
+	if (!isPublished()) return null;
+	const found = (await loadIndex()).cities.find((c) => c.id === city);
+	if (!found) throw new Error('That city is not in the published data.');
+	return found;
 }
 
 function loadIndex(): Promise<PublishedIndex> {
@@ -68,15 +77,16 @@ const SIDES = ['old', 'new', 'old_timetable', 'new_timetable'] as const;
 
 async function fromFiles<T>(path: string): Promise<T> {
 	const { pathname, searchParams } = new URL(path, 'http://site');
-	const { dates, pairs, timetables, hash } = await loadIndex();
+	const { cities, timetables, hash } = await loadIndex();
 	if (pathname === '/api/timetables') return timetables as T;
 
+	const offered = cities.find((c) => c.id === searchParams.get('city'));
 	let file: string | undefined;
 	if (pathname === '/api/vehicles') {
 		const date = searchParams.get('date');
-		if (date && dates.includes(date)) file = `run/${date}.json`;
+		if (offered && date && offered.dates.includes(date)) file = `${offered.id}/run/${date}.json`;
 	} else if (pathname === '/api/compare') {
-		file = pairs.find((pair) =>
+		file = offered?.pairs.find((pair) =>
 			SIDES.every((side) => (pair[side] ?? null) === searchParams.get(side))
 		)?.file;
 	}

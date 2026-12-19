@@ -178,7 +178,7 @@ uv run python -m ingestion.transform --version gtfs_fp2026_20260801   # one spec
 
 # Export a city's view of the latest graph for the web app (domains/web). Refuses an outdated
 # snapshot, or one unsuitable for network construction in that city.
-uv run python -m ingestion.transform.export_web zurich \
+uv run python -m ingestion.transform.export_web zurich bern lausanne geneve interlaken \
   --out ../../web/static/data --facts ../../web/src/lib/facts.json
 
 # How did the region's timetable change between two transformed snapshots?

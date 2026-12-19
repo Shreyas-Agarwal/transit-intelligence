@@ -14,15 +14,22 @@ const NEEDED = [
 	...PAGES,
 	'robots.txt',
 	'sitemap.xml',
-	'data/meta.json',
-	'data/walks.parquet',
-	'data/contexts.parquet',
-	'data/cuts.parquet',
-	'data/delay.json',
-	'data/delay_calls.parquet',
-	'data/delay_trips.parquet',
-	'data/delay_stations.parquet',
+	'data/cities.json',
 	'data/published/index.json'
+];
+// What each city of `data/cities.json` must have, as `export_web` writes it.
+const CITY_FILES = [
+	'meta.json',
+	'nodes.parquet',
+	'edges.parquet',
+	'weights.parquet',
+	'walks.parquet',
+	'contexts.parquet',
+	'cuts.parquet',
+	'delay.json',
+	'delay_calls.parquet',
+	'delay_trips.parquet',
+	'delay_stations.parquet'
 ];
 
 export async function check(root, maxMb = MAX_MB) {
@@ -34,6 +41,18 @@ export async function check(root, maxMb = MAX_MB) {
 	}
 	const missing = NEEDED.filter((file) => !sizes.has(file));
 	if (missing.length) throw new Error(`The build lacks ${missing.join(', ')}`);
+	const cities = JSON.parse(await readFile(join(root, 'data/cities.json'), 'utf8')).cities.map(
+		(city) => city.id
+	);
+	const published = JSON.parse(await readFile(join(root, 'data/published/index.json'), 'utf8'));
+	const offered = new Set(published.cities.map((city) => city.id));
+	const lacking = cities.flatMap((id) => [
+		...CITY_FILES.filter((file) => !sizes.has(`data/${id}/${file}`)).map(
+			(file) => `data/${id}/${file}`
+		),
+		...(offered.has(id) ? [] : [`${id} in data/published/index.json`])
+	]);
+	if (lacking.length) throw new Error(`The build lacks ${lacking.join(', ')}`);
 	for (const page of PAGES) {
 		if (!(await readFile(join(root, page), 'utf8')).includes('<h1')) {
 			throw new Error(`${page} was built without its content`);
