@@ -447,3 +447,44 @@ fn the_profile_over_a_window_equals_the_reference_counts_and_typical_places() {
         }
     }
 }
+
+#[test]
+fn the_places_within_an_hour_are_the_best_station_of_each_destination_place() {
+    use access::raptor::places_within;
+    for seed in 1..=100u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut input = random_input(&mut rng);
+        let n = input.place_of.len();
+        input.place_of = (0..n as u32).map(|s| s / 2).collect();
+        input.place_dest = (0..n.div_ceil(2)).map(|_| rng.below(3) != 0).collect();
+        let tt = Timetable::build(input.clone());
+        let change = rng.range(0, 240);
+        let params = Params {
+            max_rounds: 20,
+            horizon_s: 3600,
+            change_s: change,
+            mode_mask: u32::MAX,
+        };
+        let mut scratch = Scratch::new(&tt, 20);
+        let mut best = Vec::new();
+        for origin in 0..n as u32 {
+            let depart = rng.range(6 * 3600, 9 * 3600);
+            query(&tt, &mut scratch, origin, depart, params);
+            let got = places_within(&tt, &scratch, origin, depart, 3600, &mut best);
+            let arrivals = reference(&input, origin, depart, change, depart + 3600, u32::MAX);
+            let own = input.place_of[origin as usize];
+            let mut want: Vec<(u32, i32)> = Vec::new();
+            for p in 0..n.div_ceil(2) as u32 {
+                let a = (0..n)
+                    .filter(|&s| input.place_of[s] == p)
+                    .map(|s| arrivals[s])
+                    .min()
+                    .unwrap_or(NEVER);
+                if a != NEVER && p != own && input.place_dest[p as usize] && a - depart <= 3600 {
+                    want.push((p, a - depart));
+                }
+            }
+            assert_eq!(got, want, "seed {seed} origin {origin}");
+        }
+    }
+}

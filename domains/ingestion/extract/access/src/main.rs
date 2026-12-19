@@ -11,7 +11,7 @@ use std::time::Instant;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-use access::raptor::{Via, journey, query, reach_by_place};
+use access::raptor::{Via, journey, places_within, query, reach_by_place};
 use access::{Params, Scratch, Timetable, load};
 
 #[derive(Parser)]
@@ -75,6 +75,18 @@ enum Command {
         /// `min_lat,max_lat,min_lon,max_lon`.
         #[arg(long, value_delimiter = ',', default_values_t = [45.7, 47.9, 5.9, 10.6])]
         bbox: Vec<f64>,
+    },
+    /// Keep the timetable in memory and answer origins read from standard input, one per line
+    /// (`station_idx`, optionally followed by a departure in seconds), with one JSON line each:
+    /// the destination places reached within the horizon and the seconds each took.
+    Serve {
+        timetable: PathBuf,
+        #[arg(long, default_value_t = 43_200)]
+        depart: i32,
+        #[arg(long, default_value_t = 5400)]
+        horizon: i32,
+        #[arg(long, default_value_t = 6)]
+        rounds: usize,
     },
     /// Print the earliest journey between two stations as one JSON object per leg.
     Journey {
@@ -245,6 +257,47 @@ fn journey_command(
     Ok(())
 }
 
+fn serve(timetable: &std::path::Path, depart: i32, horizon: i32, rounds: usize) -> Result<()> {
+    use std::io::{BufRead, Write};
+    let (input, _) = load::load(timetable)?;
+    let tt = Timetable::build(input);
+    let mut scratch = Scratch::new(&tt, rounds);
+    let params = Params {
+        max_rounds: rounds,
+        horizon_s: horizon,
+        ..Params::default()
+    };
+    let mut best = Vec::new();
+    let mut out = std::io::stdout().lock();
+    // Said once the timetable is ready, so the caller knows when to ask.
+    writeln!(
+        out,
+        "{}",
+        serde_json::json!({ "ready": true, "stations": tt.n_stations })
+    )?;
+    out.flush()?;
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        let mut words = line.split_whitespace();
+        let origin = words.next().and_then(|w| w.parse::<u32>().ok());
+        let at = words
+            .next()
+            .and_then(|w| w.parse::<i32>().ok())
+            .unwrap_or(depart);
+        let answer = match origin {
+            Some(o) if (o as usize) < tt.n_stations => {
+                query(&tt, &mut scratch, o, at, params);
+                let places = places_within(&tt, &scratch, o, at, horizon, &mut best);
+                serde_json::json!({ "station": o, "depart": at, "places": places })
+            }
+            _ => serde_json::json!({ "error": "unknown station" }),
+        };
+        writeln!(out, "{answer}")?;
+        out.flush()?;
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Spike {
@@ -255,6 +308,12 @@ fn main() -> Result<()> {
             rounds,
             threads,
         } => spike(&timetable, origins, depart, horizon, rounds, threads),
+        Command::Serve {
+            timetable,
+            depart,
+            horizon,
+            rounds,
+        } => serve(&timetable, depart, horizon, rounds),
         Command::Run {
             timetable,
             out,
