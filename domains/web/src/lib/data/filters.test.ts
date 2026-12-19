@@ -12,11 +12,10 @@ it('averages Monday to Friday over five days', () => {
 });
 
 it('passes band and mode as parameters, and leaves "all" unfiltered', () => {
-	expect(tripsQuery({ mode: "tram' OR 1=1", band: 'night', weekday: 7 }).params).toEqual([
-		'night',
-		"tram' OR 1=1"
-	]);
-	const { sql, params } = tripsQuery({ mode: 'all', band: 'all', weekday: 6 });
+	expect(
+		tripsQuery({ mode: "tram' OR 1=1", band: 'night', weekday: 7, date: null }).params
+	).toEqual(['night', "tram' OR 1=1"]);
+	const { sql, params } = tripsQuery({ mode: 'all', band: 'all', weekday: 6, date: null });
 	expect(params).toEqual([]);
 	expect(sql).toContain('w.dow IN (6)');
 	expect(sql).not.toContain('?');

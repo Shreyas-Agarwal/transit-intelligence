@@ -2,12 +2,14 @@
 	import { onMount } from 'svelte';
 
 	import ComparePanel from '#lib/components/ComparePanel.svelte';
+	import DateField from '#lib/components/DateField.svelte';
 	import Header from '#lib/components/Header.svelte';
 	import PageIntro from '#lib/components/PageIntro.svelte';
 	import RunPanel from '#lib/components/RunPanel.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import { BAND_HOURS, DEFAULT_FILTERS, type Filters, type Weekday } from '#lib/data/filters.ts';
-	import type { Diff } from '#lib/data/comparison.ts';
+	import { isPublished } from '#lib/data/api.ts';
+	import { loadTimetables, weekday, type Diff } from '#lib/data/comparison.ts';
 	import { formatDate } from '#lib/data/dates.ts';
 	import { ensureCity } from '#lib/city.svelte.ts';
 	import { loadNetwork, type Network } from '#lib/data/network.ts';
@@ -34,6 +36,11 @@
 	let hover: Hover = $state.raw(null);
 	let shown = $state({ stations: 0, links: 0 });
 	let error = $state('');
+	// The days the timetables cover; a date is read live, which the published site cannot do.
+	// Today, or the nearest day the timetables cover.
+	const clamp = (day: string) => (day < range.min ? range.min : day > range.max ? range.max : day);
+	const today = new Date().toLocaleDateString('en-CA');
+	let range = $state({ min: '', max: '' });
 
 	// What a link's style means: for whole lines, or one line's links once it is picked.
 	const LINE_LABELS = {
@@ -62,6 +69,20 @@
 		const wanted = new URLSearchParams(location.search).get('view');
 		view = VIEWS.find((v) => v.id === wanted)?.id ?? 'network';
 		let gone = false;
+		if (!isPublished()) {
+			loadTimetables()
+				.then((found) => {
+					range = {
+						min: found.map((t) => t.first_date).sort()[0] ?? '',
+						max:
+							found
+								.map((t) => t.last_date)
+								.sort()
+								.at(-1) ?? ''
+					};
+				})
+				.catch(() => {});
+		}
 		ensureCity()
 			.then((chosen) => loadNetwork(chosen.id))
 			.then((loaded) => {
@@ -169,15 +190,39 @@
 								onChange={(mode) => (filters.mode = mode)}
 							/>
 						</div>
-						<div class="field-group">
-							<span class="caps">Weekday</span>
-							<Segmented
-								label="Weekday"
-								options={DAYS}
-								value={filters.weekday}
-								onChange={(weekday) => (filters.weekday = weekday)}
-							/>
-						</div>
+						{#if filters.date}
+							<div class="field-group">
+								<span class="caps">Date</span>
+								<div class="datepick">
+									<DateField
+										label="Network"
+										value={filters.date}
+										min={range.min}
+										max={range.max}
+										onChange={(date) => (filters.date = date)}
+									/>
+									<button type="button" class="btn-l" onclick={() => (filters.date = null)}>
+										Typical day
+									</button>
+								</div>
+								<p class="hint">{weekday(filters.date)}: the trips that ran, not an average.</p>
+							</div>
+						{:else}
+							<div class="field-group">
+								<span class="caps">Weekday</span>
+								<Segmented
+									label="Weekday"
+									options={DAYS}
+									value={filters.weekday}
+									onChange={(day) => (filters.weekday = day)}
+								/>
+							</div>
+							{#if range.min}
+								<button type="button" class="btn-l" onclick={() => (filters.date = clamp(today))}>
+									Pick a date
+								</button>
+							{/if}
+						{/if}
 					</section>
 					<section class="sect">
 						<span class="caps">Layers</span>
@@ -335,6 +380,17 @@
 		position: relative;
 		flex: 1;
 		min-width: 0;
+	}
+	.datepick {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 12px;
+	}
+	.hint {
+		margin: 6px 0 0;
+		font-size: 13px;
+		color: var(--ink3);
 	}
 	.map {
 		position: absolute;

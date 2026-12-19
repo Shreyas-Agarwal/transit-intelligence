@@ -516,10 +516,16 @@ export class NetworkMap {
 		this.map.setPaintProperty('changed-stops', 'circle-stroke-width', 2);
 		this.map.setPaintProperty('stations', 'circle-color', t.plate);
 		this.map.setPaintProperty('stations', 'circle-stroke-color', t.ink);
+		// Nothing at country scale, where thousands of stations would hide the lines under them;
+		// they come in as the map is zoomed to a region, and grow towards a street.
 		this.map.setPaintProperty('stations', 'circle-radius', [
 			'interpolate',
 			['linear'],
 			['zoom'],
+			7,
+			0,
+			9,
+			['interpolate', ['linear'], ['get', 'departures'], 0, 0.5, 60, 2.5],
 			10,
 			['interpolate', ['linear'], ['get', 'departures'], 0, 0.8, 60, 3.5],
 			14,
@@ -529,6 +535,10 @@ export class NetworkMap {
 			'interpolate',
 			['linear'],
 			['zoom'],
+			7,
+			0,
+			9,
+			0.3,
 			10,
 			0.6,
 			14,

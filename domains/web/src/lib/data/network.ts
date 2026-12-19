@@ -21,6 +21,7 @@ import {
 } from '../analysis/queries';
 import type { ContextRow, CutRow } from '../analysis/view';
 import { dataBase } from './cities';
+import { loadNetworkDay, tripsByEdge } from './day';
 import { tripsQuery, type Band, type Filters } from './filters';
 
 export interface Station {
@@ -49,7 +50,7 @@ export interface Network {
 	stations: Station[];
 	edges: Edge[];
 	modes: string[];
-	/** Trips per day by edge key; edges with none are absent. */
+	/** Trips per day by edge key; edges with none are absent. A date asks the API for that day. */
 	trips(filters: Filters): Promise<Map<number, number>>;
 	/** Loads the analysis page's files the first time it is asked. */
 	analysis(): Promise<AnalysisData>;
@@ -215,6 +216,10 @@ export async function loadNetwork(city: string): Promise<Network> {
 		edges,
 		modes: [...new Set(edges.map((e) => e.mode))].sort(),
 		async trips(filters) {
+			if (filters.date) {
+				const day = await loadNetworkDay(city, filters.date);
+				return tripsByEdge(edges, day.links, filters.mode);
+			}
 			const { sql, params } = tripsQuery(filters);
 			return new Map((await rows(sql, params)).map((r) => [r.edge_key, r.trips]));
 		},

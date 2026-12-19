@@ -31,10 +31,17 @@ export interface Filters {
 	mode: string;
 	band: Band;
 	weekday: Weekday;
+	/** One calendar day (yyyy-mm-dd), read live; `null` is the typical day of `weekday`. */
+	date: string | null;
 }
 
 /** The whole day: the site offers no time bands. */
-export const DEFAULT_FILTERS: Filters = { mode: 'all', band: 'all', weekday: 'weekdays' };
+export const DEFAULT_FILTERS: Filters = {
+	mode: 'all',
+	band: 'all',
+	weekday: 'weekdays',
+	date: null
+};
 
 /**
  * Trips per day on each edge under the filters. A weekday with no row for an

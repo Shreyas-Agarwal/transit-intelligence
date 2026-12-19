@@ -34,6 +34,8 @@ uv run python -m ingestion.transform --version <snapshot>
   They are read from `domains/web/static/data`, or `GTFS_S_WEB_DATA_DIR`.
 - `GET /api/compare?city=<id>&old=YYYY-MM-DD&new=YYYY-MM-DD`: the city's lines on each day and how
   they differ. `old_timetable` and `new_timetable` name a publication.
+- `GET /api/network?city=<id>&date=YYYY-MM-DD`: the trips on each link of the city's network that
+  day, by station keys and mode: what the Network page draws when a date is picked.
 - `GET /api/vehicles?city=<id>&date=YYYY-MM-DD`: every trip of the city on the road that day, with
   its times at each station.
 
