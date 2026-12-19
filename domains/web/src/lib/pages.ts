@@ -5,6 +5,8 @@ export interface Page {
 	path: string;
 	title: string;
 	description: string;
+	/** Reads its data from the API, which the published site does not have: not in the sitemap. */
+	api?: true;
 }
 
 export const PAGES: Page[] = [
@@ -25,6 +27,13 @@ export const PAGES: Page[] = [
 		title: 'Analysis — Transit Intelligence',
 		description:
 			'Which stations and links in Zurich’s public transport network are single points of failure, and what closing them does to journeys.'
+	},
+	{
+		path: '/access',
+		title: 'Access — Transit Intelligence',
+		description:
+			'How many places each station in Switzerland reaches within 30, 60 and 90 minutes by public transport, how unevenly that is spread over the country, and which places reach each hexagon.',
+		api: true
 	},
 	{
 		path: '/delays',

@@ -1,0 +1,162 @@
+"""The Access page's one live question: which places can be reached from one station.
+
+The rest of the page reads files (`export_access` writes them). This asks the routing engine,
+`access serve`, a Rust process that keeps the timetable of the dataset in memory and answers an
+origin in a few milliseconds. It is started on the first question and kept."""
+
+from __future__ import annotations
+
+import json
+import os
+import select
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+import polars as pl
+
+from . import silver
+
+ANSWER_TIMEOUT_S = 30.0
+START_TIMEOUT_S = 120.0
+
+
+class EngineError(RuntimeError):
+    """The engine is missing, did not start or did not answer."""
+
+
+def engine_binary() -> Path:
+    configured = os.environ.get("ACCESS_BIN")
+    if configured:
+        return Path(configured)
+    return Path(__file__).resolve().parents[2] / "ingestion/extract/target/release/access"
+
+
+def files_root() -> Path:
+    return silver.export_root() / "access"
+
+
+def index() -> dict | None:
+    """What `export_access` says about its files, or `None` if it has not been run."""
+    path = files_root() / "index.json"
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text())
+
+
+@dataclass(frozen=True)
+class Place:
+    name: str
+    lat: float
+    lon: float
+
+
+@lru_cache(maxsize=2)
+def _places(path: Path) -> dict[int, Place]:
+    frame = pl.read_parquet(path, columns=["place_idx", "place_name", "place_lat", "place_lon"])
+    return {
+        int(i): Place(name, lat, lon)
+        for i, name, lat, lon in frame.iter_rows()
+        if lat is not None and lon is not None
+    }
+
+
+class Engine:
+    """One `access serve` process, asked one origin at a time."""
+
+    def __init__(self, timetable: Path, depart: int) -> None:
+        self.timetable = timetable
+        self.depart = depart
+        self._process: subprocess.Popen[str] | None = None
+        self._lock = threading.Lock()
+
+    def _start(self) -> subprocess.Popen[str]:
+        binary = engine_binary()
+        if not binary.is_file():
+            raise EngineError(f"The routing engine is not built: {binary}")
+        process = subprocess.Popen(
+            [str(binary), "serve", str(self.timetable), "--depart", str(self.depart)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            bufsize=1,
+        )
+        ready = self._read(process, START_TIMEOUT_S)
+        if not ready.get("ready"):
+            process.kill()
+            raise EngineError("The routing engine did not start")
+        return process
+
+    @staticmethod
+    def _read(process: subprocess.Popen[str], timeout: float) -> dict:
+        assert process.stdout is not None
+        waiting, _, _ = select.select([process.stdout], [], [], timeout)
+        line = process.stdout.readline() if waiting else ""
+        if not line:
+            process.kill()
+            raise EngineError("The routing engine did not answer")
+        return json.loads(line)
+
+    def ask(self, station: int) -> dict:
+        """The engine's answer for one origin: `[place, seconds]` pairs within the horizon."""
+        with self._lock:
+            if self._process is None or self._process.poll() is not None:
+                self._process = self._start()
+            process = self._process
+            assert process.stdin is not None
+            try:
+                process.stdin.write(f"{station}\n")
+                process.stdin.flush()
+                return self._read(process, ANSWER_TIMEOUT_S)
+            except (BrokenPipeError, OSError) as error:
+                process.kill()
+                self._process = None
+                raise EngineError("The routing engine stopped") from error
+
+    def close(self) -> None:
+        with self._lock:
+            if self._process is not None:
+                self._process.kill()
+                self._process = None
+
+
+_engines: dict[Path, Engine] = {}
+
+
+def engine_for(about: dict) -> Engine:
+    timetable = silver.access_root() / about["timetable"]
+    if timetable not in _engines:
+        _engines[timetable] = Engine(timetable, int(about["depart_secs"]))
+    return _engines[timetable]
+
+
+def reached_from(about: dict, station: int) -> dict:
+    """The places reached from `station` within 90 minutes at the dataset's first departure."""
+    started = time.perf_counter()
+    answer = engine_for(about).ask(station)
+    if "error" in answer:
+        raise KeyError(station)
+    dataset = (
+        silver.access_root()
+        / about["snapshot"]
+        / "reachability"
+        / about["date"]
+        / about["time"].replace(":", "")
+    )
+    places = _places(dataset / "places.parquet")
+    reached = [
+        {"name": p.name, "lat": p.lat, "lon": p.lon, "minutes": round(seconds / 60, 1)}
+        for place, seconds in answer["places"]
+        if (p := places.get(place)) is not None
+    ]
+    return {
+        "station": station,
+        "depart": about["time"],
+        "date": about["date"],
+        "places": sorted(reached, key=lambda r: r["minutes"]),
+        "took_ms": round((time.perf_counter() - started) * 1000),
+    }

@@ -11,7 +11,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import silver
+from . import access, silver
 from .compare import LineChange, Status, compare_days
 from .silver import Run, Timetable
 from .vehicles import calendar_day
@@ -367,3 +367,42 @@ def vehicles(
         ],
         trips=drawn,
     )
+
+
+# What `export_access` writes, and nothing else is served.
+ACCESS_FILES = frozenset(
+    {
+        "index.json",
+        "stations.json",
+        "hexagons_r6.json",
+        "hexagons_r7.json",
+        "inequality.json",
+        "network.json",
+    }
+)
+
+
+@app.get("/api/access/origin")
+def access_origin(
+    station: Annotated[int, Query(ge=0, description="`idx` of a station in access/stations.json")],
+) -> dict:
+    """The places reachable from one station within 90 minutes, with minutes taken, at the
+    dataset's first departure (one search; the answer is the earliest arrival at each place)."""
+    about = access.index()
+    if about is None:
+        raise HTTPException(404, "No access data; run export_access")
+    try:
+        return access.reached_from(about, station)
+    except KeyError:
+        raise HTTPException(404, f"No station {station}") from None
+    except access.EngineError as error:
+        raise HTTPException(503, str(error)) from error
+
+
+@app.get("/api/access/{name}")
+def access_file(name: str) -> FileResponse:
+    """One of the files `export_access` wrote."""
+    path = access.files_root() / name
+    if name not in ACCESS_FILES or not path.is_file():
+        raise HTTPException(404, f"No file {name}; run export_access")
+    return FileResponse(path)

@@ -367,6 +367,34 @@ fn first_trip_departing_from(route: &Route, pos: usize, ready: i32, upto: usize)
     lo
 }
 
+/// The destination places reached by the last query within `limit` seconds of `depart`, not
+/// counting the origin's own place: `(place, seconds taken)`, in place order.
+#[must_use]
+pub fn places_within(
+    tt: &Timetable,
+    scratch: &Scratch,
+    origin: u32,
+    depart: i32,
+    limit: i32,
+    best_per_place: &mut Vec<i32>,
+) -> Vec<(u32, i32)> {
+    best_per_place.clear();
+    best_per_place.resize(tt.n_places, NEVER);
+    for (s, a, _) in scratch.reached() {
+        let p = tt.place_of[s as usize] as usize;
+        if a < best_per_place[p] {
+            best_per_place[p] = a;
+        }
+    }
+    let own = tt.place_of[origin as usize] as usize;
+    best_per_place
+        .iter()
+        .enumerate()
+        .filter(|&(p, &a)| a != NEVER && p != own && tt.place_dest[p] && a - depart <= limit)
+        .map(|(p, &a)| (p as u32, a - depart))
+        .collect()
+}
+
 /// Places reached within each of `taus` seconds of `depart`, not counting the origin's own place.
 /// `taus` ascending.
 #[must_use]
@@ -378,21 +406,9 @@ pub fn reach_by_place(
     taus: &[i32],
     best_per_place: &mut Vec<i32>,
 ) -> Vec<u32> {
-    best_per_place.clear();
-    best_per_place.resize(tt.n_places, NEVER);
-    for (s, a, _) in scratch.reached() {
-        let p = tt.place_of[s as usize] as usize;
-        if a < best_per_place[p] {
-            best_per_place[p] = a;
-        }
-    }
-    let own = tt.place_of[origin as usize] as usize;
+    let limit = taus.last().copied().unwrap_or(0);
     let mut counts = vec![0u32; taus.len()];
-    for (p, &a) in best_per_place.iter().enumerate() {
-        if a == NEVER || p == own || !tt.place_dest[p] {
-            continue;
-        }
-        let took = a - depart;
+    for (_, took) in places_within(tt, scratch, origin, depart, limit, best_per_place) {
         for (i, &tau) in taus.iter().enumerate() {
             if took <= tau {
                 counts[i] += 1;
