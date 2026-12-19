@@ -22,14 +22,15 @@ The map reads `static/data/`, which is not committed. From `domains/ingestion/tr
 transform run:
 
 ```bash
-uv run python -m ingestion.transform.export_web zurich bern lausanne geneve interlaken \
+uv run python -m ingestion.transform.export_web zurich basel bern lausanne geneve interlaken switzerland \
+  --map-only switzerland \
   --out ../../web/static/data --facts ../../web/src/lib/facts.json
 ```
 
 Each city gets a folder, and `cities.json` lists them in the order given, the first being the
 site's default. The site reads them through the API (`/api/cities/<city>/files/<name>`), so the
-API must be running, and a city chosen in the header opens every page on that city. A static build
-reads the folders directly.
+API must be running, and a city chosen in the header opens every page on that city. `--map-only` exports a city's map alone, with no analysis or delay pages: the whole country has too
+many stations for the single-point-of-failure search. A static build reads the folders directly.
 
 `src/lib/facts.json` is committed, by city: the home page is built from it.
 
