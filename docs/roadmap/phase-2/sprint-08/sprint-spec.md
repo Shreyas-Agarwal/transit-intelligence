@@ -12,7 +12,7 @@
 
 ## Sprint Goal
 
-Answer, for every station in the country and with a stated method, one question: **how many places can a person reach from here within 30, 60 and 90 minutes, and how does that change with the time of day and the day of the week?** Then show how unevenly that access is spread over the land, how much of it each transport mode carries, and how much of it a closed corridor takes away.
+Answer, for every station in the country and with a stated method, one question: **how many places can a person reach from here within 30, 60 and 90 minutes, and how does that change with the time of day and the day of the week?** The same runs give three views of it: how much a place can *reach* (origin accessibility), how many places can *reach it* (destination accessibility), and how connected the country is as a whole (the share of place pairs within reach). Then show how unevenly that access is spread over the land, how much of it each transport mode carries, and how much of it a closed corridor takes away.
 
 ```text
 A snapshot that covers the current timetable year
@@ -58,8 +58,10 @@ Two facts about the data matter before design:
 | Where the routing engine runs | A Rust crate in the ingestion workspace, reading Silver parquet. It needs no new third-party crate (`parquet` and `clap` are in the workspace; threads from `std`). Pure Polars cannot do it: an all-origins search is millions of small dependent steps. The alternative, Python with `numpy`, is a new dependency and needs the operator's consent (AGENTS.md section 2). |
 | Algorithm | RAPTOR over journey patterns, with a range query over the departure window. It works on patterns directly, which Sprint 07 built, and needs no time-expanded graph. |
 | What is a destination | A *place*: stations merged when they share a normalised name within 500 m, or are joined by a feed transfer of under 200 m. Counts are in places. Stations stay the origins. |
+| Three views of accessibility | **Origin:** R(v,t,τ), the places reachable from v. **Destination:** A(u,t,τ), the places from which u is reachable within τ. **Network-wide:** the share of ordered place pairs (v,u), v ≠ u, with a journey within τ, nationally and per canton. They are not symmetric: timetables are directional and time-dependent, so a train from A reaching B in 60 minutes says nothing about B reaching A. The three come from the same all-origins runs: each origin's result adds to a per-destination counter, so A costs a counter, not a second search. |
+| When an origin counts towards A | An origin v counts for destination u at departure time t if it reaches u within τ for at least half of the window's departures (4 of 7), the same median rule as R. Origins count once each; they are places, not people. |
 | What T includes | Waiting at the origin from the departure time, riding, waiting at changes, and walking on feed transfers. No walking from or to anywhere that is not a station (no first or last mile). |
-| Departure time | A window, not an instant: departures every 5 minutes from `t` to `t + 30`, reported as the **median** of R. One instant is lumpy: missing a bus by a minute changes R a lot. |
+| Departure time | A window, not an instant: six departures every 5 minutes from `t` to `t + 25`, reported as the **median** of R. One instant is lumpy: missing a bus by a minute changes R a lot. |
 | Maximum changes | 5 (6 rounds). A search with more changes is not a journey anyone makes. |
 | Day types | Typical weekday (a Tuesday with no holiday nearby), Saturday, Sunday. Each is a real date, shown as dd/mm/yyyy. |
 | Times of day | 06:00, 09:00, 12:00, 18:00, 21:00 and 23:00, on a weekday, a Saturday and a Sunday: 18 runs. 12:00 is the baseline (09:00 is still rush hour). |
@@ -101,6 +103,8 @@ Each objective ships as its own PR, with `make ci` passing from `domains/ingesti
 * `reachability`: one row per origin station, date, time of day and τ in {30, 60, 90}, with R in places (median over the window) and the 10th and 90th percentile. Written to `data/silver/<source_id>/access/<snapshot>/`, atomically, like the cascade results.
 * Baseline first: weekday 12:00. The other times and days are Objective 5.
 * Sanity checks that fail the run: R(30) ≤ R(60) ≤ R(90); R(90) at most the places in the largest connected component; the top ten and bottom ten origins printed with names for a human to read.
+* **Destination accessibility:** `destination_access`: one row per destination place, date, time of day and τ, with A (origin places that reach it, by the median rule above). Written in the same pass as `reachability`, from the same queries, with a check that the sum of A over destinations equals the sum of R over origins (every reachable pair is counted once from each side).
+* **Network-wide measure:** the share of ordered place pairs reachable within τ, nationally and per canton (pairs whose origin is in the canton), per date and time. Equals the sum of R divided by P × (P - 1).
 * **The inequality measure** (hexagons, Gini, Lorenz curve data), nationally and per canton, with the resolution stated and tested for sensitivity (H3 resolutions 6, 7 and 8).
 
 **Deliverable:** the dataset for the baseline, a diagnostics file, and a short table of the most and least connected stations.
@@ -108,7 +112,7 @@ Each objective ships as its own PR, with `make ci` passing from `domains/ingesti
 ### Objective 4 – Access Page and Heatmaps
 
 * API: `/api/access/<file>` serves the exported files; `/api/access/origin` returns the places reached from one station, with arrival times (one engine call, under a second; the budget is checked).
-* Web: an Access page under `domains/web/src/routes/access`. A country map of hexagons coloured by R at 30, 60 or 90 minutes; a legend with the bin edges as numbers; a Lorenz curve and the Gini; click on a station for its reach as an isochrone, drawn as the set of reached stations coloured by travel time.
+* Web: an Access page under `domains/web/src/routes/access`. A country map of hexagons coloured by R at 30, 60 or 90 minutes, with a switch between *origin* (what can be reached from here) and *destination* (how many places reach here), and the network-wide share shown beside it. Every hexagon is coloured without picking anything; picking a station only adds its reach on top; a legend with the bin edges as numbers; a Lorenz curve and the Gini; click on a station for its reach as an isochrone, drawn as the set of reached stations coloured by travel time.
 * **Colour:** a single-hue sequential palette that is legible without red and green, and the bin number printed in the legend as the second cue (the operator is colour-blind). Dates dd/mm/yyyy.
 * The page states, on screen, what R counts and what it does not (stations as places, no first or last mile, jobs and population not weighed).
 
@@ -182,7 +186,7 @@ Time is not a reason to cut anything in this sprint. Sprint 07 planned three wee
 
 * **Order,** by dependency: 1, 2, 3, 4, then 5, 6, 7, 8 and 9. Objectives 5 to 9 all run on the engine and are independent of each other.
 * **Objective 1** is a prerequisite. If the new snapshot is not published or its feed is broken, the sprint runs on the old year and every output says so on the page.
-* **The main risk is run time, and it changes the method, not the scope.** A RAPTOR search over a national timetable is tens to hundreds of milliseconds per origin. With 35,699 stations, a window of 7 departures, 6 rounds and 18 time and day cells, plus the mode and closure reruns, a single core would take many days. This has not been measured. The spike in Objective 2 produces the real figure; the levers are: places-only origins, a range query that shares work between a window's departures, the 16 cores, and for the experiments an origin sample (hexagons at resolution 8) rather than every station. Any such sampling is stated beside the number it affects. The 3 GB cap holds: the timetable for one date is hundreds of MB, and each thread keeps a small label array.
+* **The main risk is run time, and it changes the method, not the scope.** A RAPTOR search over a national timetable is tens to hundreds of milliseconds per origin. With 35,699 stations, a window of 6 departures, 6 rounds and 18 time and day cells, plus the mode and closure reruns, a single core was estimated at many days. **Measured in the Objective 2 spike (19/12/2026): all 34,735 stations at 6 departures take 28 s on 16 threads at 290 MB, so the 18 cells take about 8.5 minutes and every station is an origin.** The levers below stay as a record of the fallbacks, none of which is needed: places-only origins, a range query that shares work between a window's departures, the 16 cores, and for the experiments an origin sample (hexagons at resolution 8) rather than every station. Any such sampling is stated beside the number it affects. The 3 GB cap holds: the timetable for one date is hundreds of MB, and each thread keeps a small label array.
 * **The second risk is meaning.** R counts places, not jobs, schools or hospitals. A mountain station with one hourly train to a big city may rank above a suburban stop with many local buses. The note says this plainly, with examples, and does not call the result "access to opportunities".
 * **The third risk is the disruption model.** A closure that cancels whole trips overstates the loss on lines that would short-turn, and ignores replacement buses. Results are labelled as upper bounds on the loss.
 * **A slip is recorded in this spec when it happens,** not in a carryover note afterwards.
@@ -208,6 +212,7 @@ Excluded because they belong to other work, and stay in the Phase 2 backlog in t
 
 * Each objective's PR passes `make ci`, with updated docs and an accepted ADR where one is required.
 * The engine's earliest arrivals equal a reference Dijkstra on the fixture, over a stated number of random queries, and the five known journeys agree with the published timetable, or each gap is explained.
+* Destination accessibility is on disk next to origin reachability, with the pair-count check passing; the page switches between the two, and the notes say they are not symmetric.
 * Reachability for every origin (or the stated sample) is on disk for all 18 time and day cells, with run time and peak memory recorded under the 3 GB cap.
 * The Access page shows the country at 30, 60 and 90 minutes for any cell, and a click on a station shows its reach in under a second.
 * Evening, early-morning and weekend differences are shown for the whole country, per canton.

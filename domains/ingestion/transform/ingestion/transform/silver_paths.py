@@ -63,6 +63,16 @@ def cascade_root(city_id: str) -> Path:
     return repo_root / "data" / "silver" / source_id() / "cascade" / city_id
 
 
+def access_root() -> Path:
+    """`<repo_root>/data/silver/<source_id>/access` by default: the routing engine's inputs and
+    results, one folder per snapshot. `GTFS_S_SILVER_ACCESS_DIR` overrides it."""
+    access_dir = os.environ.get("GTFS_S_SILVER_ACCESS_DIR")
+    if access_dir:
+        return Path(access_dir)
+    repo_root = Path(__file__).resolve().parents[5]
+    return repo_root / "data" / "silver" / source_id() / "access"
+
+
 def city_root(city_id: str) -> Path:
     """`<repo_root>/data/silver/<source_id>/city/<city_id>` by default; `GTFS_S_SILVER_CITY_DIR`
     names the directory that holds the cities. Where a city's view of each snapshot is cached."""
