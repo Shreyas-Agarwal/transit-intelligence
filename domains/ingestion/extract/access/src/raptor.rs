@@ -389,7 +389,7 @@ pub fn reach_by_place(
     let own = tt.place_of[origin as usize] as usize;
     let mut counts = vec![0u32; taus.len()];
     for (p, &a) in best_per_place.iter().enumerate() {
-        if a == NEVER || p == own {
+        if a == NEVER || p == own || !tt.place_dest[p] {
             continue;
         }
         let took = a - depart;

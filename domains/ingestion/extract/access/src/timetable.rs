@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 pub struct Input {
     /// Place index of each station.
     pub place_of: Vec<u32>,
+    /// Whether each place counts as a destination; empty means all do.
+    pub place_dest: Vec<bool>,
     pub lat: Vec<f64>,
     pub lon: Vec<f64>,
     pub modes: Vec<String>,
@@ -53,6 +55,7 @@ pub struct Timetable {
     pub n_stations: usize,
     pub n_places: usize,
     pub place_of: Vec<u32>,
+    pub place_dest: Vec<bool>,
     pub lat: Vec<f64>,
     pub lon: Vec<f64>,
     pub modes: Vec<String>,
@@ -146,11 +149,22 @@ impl Timetable {
         let (foot_off, foot) = csr(&feet);
 
         let n_places = input.place_of.iter().max().map_or(0, |m| *m as usize + 1);
+        let place_dest = if input.place_dest.is_empty() {
+            vec![true; n_places]
+        } else {
+            assert_eq!(
+                input.place_dest.len(),
+                n_places,
+                "one destination flag per place"
+            );
+            input.place_dest
+        };
         let n_trips = routes.iter().map(|r| r.n_trips).sum();
         Self {
             n_stations,
             n_places,
             place_of: input.place_of,
+            place_dest,
             lat: input.lat,
             lon: input.lon,
             modes: input.modes,

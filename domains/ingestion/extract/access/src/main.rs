@@ -64,6 +64,18 @@ enum Command {
         #[arg(long, default_value_t = u32::MAX)]
         modes: u32,
     },
+    /// H3 cells: the cell of each station, and the cells that cover a box, with their outlines.
+    Hexes {
+        /// `stations.parquet` of a timetable folder.
+        stations: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 7)]
+        resolution: u8,
+        /// `min_lat,max_lat,min_lon,max_lon`.
+        #[arg(long, value_delimiter = ',', default_values_t = [45.7, 47.9, 5.9, 10.6])]
+        bbox: Vec<f64>,
+    },
     /// Print the earliest journey between two stations as one JSON object per leg.
     Journey {
         timetable: PathBuf,
@@ -264,6 +276,22 @@ fn main() -> Result<()> {
             threads,
             modes,
         }),
+        Command::Hexes {
+            stations,
+            out,
+            resolution,
+            bbox,
+        } => {
+            let bbox: [f64; 4] = bbox
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("--bbox takes four numbers"))?;
+            access::hexes::run(&access::hexes::Job {
+                stations: &stations,
+                resolution,
+                bbox,
+                out: &out,
+            })
+        }
         Command::Journey {
             timetable,
             from,

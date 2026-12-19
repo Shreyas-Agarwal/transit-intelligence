@@ -68,11 +68,17 @@ pub fn load(dir: &Path) -> Result<(Input, Meta)> {
         let place = col(&batch, "place_idx")?.as_primitive::<UInt32Type>();
         let lat = col(&batch, "lat")?.as_primitive::<Float64Type>();
         let lon = col(&batch, "lon")?.as_primitive::<Float64Type>();
+        let dest = col(&batch, "dest")?.as_boolean();
         for i in 0..batch.num_rows() {
             if idx.value(i) as usize != input.place_of.len() {
                 bail!("stations.parquet is not in station_idx order");
             }
             input.place_of.push(place.value(i));
+            let p = place.value(i) as usize;
+            if input.place_dest.len() <= p {
+                input.place_dest.resize(p + 1, false);
+            }
+            input.place_dest[p] = dest.value(i);
             input.lat.push(lat.value(i));
             input.lon.push(lon.value(i));
         }

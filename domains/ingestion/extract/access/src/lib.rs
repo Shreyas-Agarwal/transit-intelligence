@@ -8,9 +8,12 @@
 //! 2^32 stations and routes, times within a few days), so the integer casts are deliberate.
 #![forbid(unsafe_code)]
 
+pub mod hexes;
 pub mod load;
+pub mod profile;
 pub mod raptor;
 pub mod timetable;
 
+pub use profile::{Profile, Work, profile};
 pub use raptor::{Params, Scratch};
 pub use timetable::Timetable;
