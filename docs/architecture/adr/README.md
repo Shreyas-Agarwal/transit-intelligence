@@ -36,6 +36,7 @@ Numbers are never reused.
 | [0021](0021-region-free-national-silver.md) | Region-free national Silver, source namespace, partitioned `stop_times` | Accepted |
 | [0022](0022-journey-patterns.md) | Journey patterns as canonical Silver | Accepted |
 | [0023](0023-city-list-and-city-view.md) | City list and city view | Accepted |
+| [0024](0024-routing-engine.md) | Routing engine for reachability | Accepted |
 
 ## Retired
 

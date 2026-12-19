@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 
-members = ["common", "ckan", "realtime", "service-alerts"]
+members = ["common", "ckan", "realtime", "service-alerts", "access"]
 
 default-members = ["ckan", "realtime"]
 

@@ -299,3 +299,11 @@ against where the lateness lands. It takes about seven minutes on three workers.
 When experiments exist for the city and snapshot, `export_web` also writes the Delays page's files:
 `delay_calls.parquet`, `delay_trips.parquet`, `delay_stations.parquet` and `delay.json` (the day of
 the latest experiments, the assumptions and the profiles).
+
+## Routing input (`access_bundle`)
+
+`uv run python -m ingestion.transform.access_bundle 2027-01-19 [--version V]` writes the flat tables
+the Rust routing engine reads for one service date, under `data/silver/<source_id>/access/<version>/timetable/<date>/`
+(stations, routes, trips with times shifted across midnight, frequency templates expanded, transfers). The engine,
+`domains/ingestion/extract/access`, is described in [ADR 0024](../../../docs/architecture/adr/0024-routing-engine.md):
+`access run <folder> --out <folder>` for every origin over a window, `access journey` for one journey.
