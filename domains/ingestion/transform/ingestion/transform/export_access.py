@@ -10,6 +10,16 @@ writes `<out>/access/`:
 * `stations.json`: the stations in Switzerland with R and A, as columns;
 * `inequality.json`, `network.json`: copied as they are.
 
+With a temporal dataset (`access_temporal`) next to it, also:
+
+* `cells_r<N>_<day>_<HHMM>.json`: the values of every hexagon for each day and time of the grid,
+  in the order of `hexagons_r<N>.json`;
+* `temporal.json`: per canton and time, the median R(60) and the share under the floor, and the
+  first findings;
+* `temporal_stations.json`: R(60) of each station at every time, the ratios and the last departures;
+* `figures.json`: for each day and time, the network share (nationally and per canton), the Gini at
+  each hexagon resolution and the Lorenz curves.
+
 Resolution 8 (59,000 cells) is for the Gini only and is not exported.
 """
 
@@ -19,6 +29,7 @@ import argparse
 import datetime as dt
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import polars as pl
@@ -74,6 +85,87 @@ def _stations(frame: pl.DataFrame) -> dict[str, object]:
     return out
 
 
+def _values(frame: pl.DataFrame) -> dict[str, list[float]]:
+    out: dict[str, list[float]] = {}
+    for tau in TAUS:
+        out[f"r{tau}"] = _round(frame[f"r{tau}"].to_list(), 1)
+    for tau in TAUS:
+        out[f"a{tau}"] = _round(frame[f"a{tau}"].to_list(), 1)
+    return out
+
+
+def _temporal(root: Path, tmp: Path, write: Callable[[str, object], None]) -> dict[str, object]:
+    """The files of the time and day grid; returns what the index says about it."""
+    temporal = root / "temporal"
+    summary = json.loads((temporal / "summary.json").read_text())
+    grid = pl.read_parquet(temporal / "grid.parquet")
+    days = {
+        day: dt.date.fromisoformat(date)
+        for day, date in json.loads((temporal / "days.json").read_text()).items()
+    }
+    times = sorted(grid["time"].unique().to_list())
+    for resolution in MAP_RESOLUTIONS:
+        order = json.loads((tmp / f"hexagons_r{resolution}.json").read_text())["id"]
+        for day, date in days.items():
+            for time in times:
+                cells = root / "reachability" / date.isoformat() / time.replace(":", "")
+                frame = pl.read_parquet(cells / f"hexagons_r{resolution}.parquet").sort("cell")
+                if frame["cell"].to_list() != order:
+                    raise ValueError(f"{cells} has other hexagons than the baseline")
+                write(f"cells_r{resolution}_{day}_{time.replace(':', '')}.json", _values(frame))
+    figures: dict[str, object] = {}
+    for day, date in days.items():
+        for time in times:
+            folder = root / "reachability" / date.isoformat() / time.replace(":", "")
+            network = json.loads((folder / "network.json").read_text())
+            inequality = json.loads((folder / "inequality.json").read_text())["resolutions"]
+            figures[f"{day}_{time.replace(':', '')}"] = {
+                "share": {
+                    scope: [share[f"share_{tau}"] for tau in TAUS]
+                    for scope, share in {"CH": network["national"], **network["cantons"]}.items()
+                },
+                "gini": {
+                    res: [inequality[res][f"r{tau}"]["gini"] for tau in TAUS] for res in inequality
+                },
+                "lorenz": [
+                    inequality[str(MAP_RESOLUTIONS[-1])][f"r{tau}"]["lorenz"] for tau in TAUS
+                ],
+            }
+    write("figures.json", figures)
+    stations = pl.read_parquet(temporal / "stations.parquet").sort("station_idx")
+    # The quiet flags follow from R(60) and the floor, so they are not sent.
+    skipped = ("station_name", "lat", "lon", "canton")
+    columns = [
+        c for c in stations.columns if c not in skipped and not c.startswith("quiet_after_22")
+    ]
+    write(
+        "temporal_stations.json",
+        {
+            "idx": stations["station_idx"].to_list(),
+            **{
+                c: [
+                    None if v is None else round(v, 3) if isinstance(v, float) else v
+                    for v in stations[c].to_list()
+                ]
+                for c in columns
+                if c != "station_idx"
+            },
+        },
+    )
+    write(
+        "temporal.json",
+        {
+            "cantons": pl.read_parquet(temporal / "cantons.parquet").to_dicts(),
+            "summary": summary,
+        },
+    )
+    return {
+        "days": {day: date.isoformat() for day, date in days.items()},
+        "times": times,
+        "floor": summary["national"]["floor"],  # type: ignore[index]
+    }
+
+
 def export_access(version: str, date: dt.date, label: str, out: Path) -> Path:
     """Writes `<out>/access/`, replacing what was there."""
     root = access_root() / version
@@ -97,6 +189,7 @@ def export_access(version: str, date: dt.date, label: str, out: Path) -> Path:
     shutil.copy(dataset / "inequality.json", tmp / "inequality.json")
     shutil.copy(dataset / "network.json", tmp / "network.json")
     depart = int(diagnostics["depart_secs"])
+    grid = _temporal(root, tmp, write) if (root / "temporal" / "summary.json").exists() else None
     write(
         "index.json",
         {
@@ -115,6 +208,7 @@ def export_access(version: str, date: dt.date, label: str, out: Path) -> Path:
             "extremes": diagnostics["extremes"],
             "note": HEX_NOTE,
             "timetable": f"{version}/timetable/{date.isoformat()}",
+            "grid": grid,
         },
     )
     shutil.rmtree(target, ignore_errors=True)
