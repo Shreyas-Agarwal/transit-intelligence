@@ -144,3 +144,76 @@ export const percent = (share: number) =>
 	share >= 0.1 ? `${(share * 100).toFixed(0)}%` : `${(share * 100).toFixed(1)}%`;
 
 export const tauLabel = (tau: Tau) => `${tau} min`;
+
+/**
+ * The change between two cells: three bins of loss, "no change", three of gain. Orange against
+ * blue, which stay apart without red and green; the sign is printed in the legend as well.
+ * Brighter is a bigger change on the dark theme, darker on paper.
+ */
+export const DIVERGING = {
+	light: ['#9c4a0b', '#d9822b', '#f2c28a', '#e6e6e2', '#a9c9ea', '#5189c4', '#123f7a'],
+	dark: ['#ffb066', '#c9803c', '#6e4521', '#1d1d1b', '#1f4d7e', '#5593d1', '#c9defa']
+} as const;
+
+export const diverging = (dark = isDark()) => (dark ? DIVERGING.dark : DIVERGING.light);
+
+/** Three edges of the size of a change, from the quantiles of the non-zero changes. */
+export function diffEdges(changes: readonly number[]): number[] {
+	const sizes = changes
+		.map(Math.abs)
+		.filter((x) => x > 0)
+		.sort((a, b) => a - b);
+	if (!sizes.length) return [];
+	const edges: number[] = [];
+	for (const q of [0, 1 / 3, 2 / 3]) {
+		const edge = nice(sizes[Math.min(sizes.length - 1, Math.floor(q * sizes.length))]!);
+		if (!edges.length || edge > edges.at(-1)!) edges.push(edge);
+	}
+	return edges;
+}
+
+/** 0-2 for a loss (largest first), 3 for none, 4-6 for a gain (smallest first). */
+export function diffBin(change: number, edges: readonly number[]): number {
+	if (!change || !edges.length) return 3;
+	let size = 0;
+	for (const edge of edges) if (Math.abs(change) >= edge) size++;
+	const step = Math.max(size, 1);
+	return change < 0 ? 3 - step : 3 + step;
+}
+
+const signed = (n: number) => (n > 0 ? `+${count(n)}` : n < 0 ? `−${count(-n)}` : '0');
+
+/** Seven labels with the sign in them: "−120 or more", …, "no change", …, "+120 or more". */
+export function diffLabels(edges: readonly number[]): string[] {
+	if (!edges.length) return ['no change'];
+	const label = (i: number, sign: 1 | -1) => {
+		const from = edges[i]!;
+		const to = edges[i + 1];
+		const text =
+			to === undefined
+				? `${count(from)} or more`
+				: to - 1 > from
+					? `${count(from)}–${count(to - 1)}`
+					: count(from);
+		return `${sign > 0 ? '+' : '−'}${text}`;
+	};
+	const sizes = edges.map((_, i) => i);
+	const losses = sizes.toReversed().map((i) => label(i, -1));
+	const gains = sizes.map((i) => label(i, 1));
+	// Missing bins keep the legend at seven entries.
+	while (losses.length < 3) losses.unshift('');
+	while (gains.length < 3) gains.push('');
+	return [...losses, 'no change', ...gains];
+}
+
+export { signed };
+
+/** "23:41", with "(+1)" when it is after midnight; `null` when there is none. */
+export function clock(seconds: number | null | undefined): string | null {
+	if (seconds === null || seconds === undefined) return null;
+	const h = Math.floor(seconds / 3600);
+	const m = Math.floor((seconds % 3600) / 60);
+	return `${String(h % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}${h >= 24 ? ' (+1)' : ''}`;
+}
+
+export const DAY_LABELS = { weekday: 'Mon–Fri', saturday: 'Saturday', sunday: 'Sunday' } as const;

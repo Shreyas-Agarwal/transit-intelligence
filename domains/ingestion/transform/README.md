@@ -323,3 +323,17 @@ into the files the Access page reads (`access/`: hexagons at resolutions 6 and 7
 the inequality and network files, and an index that names the engine's timetable). It needs the
 release build of the engine (`cargo build --release -p access`) only for the live question
 (`access serve`), which the API asks for one origin at a time.
+
+## Temporal connectivity (`access_temporal`)
+
+`uv run python -m ingestion.transform.access_temporal [--version V]` takes the 18 reachability
+datasets of the grid (06:00, 09:00, 12:00, 18:00, 21:00 and 23:00 on 19/01/2027, 23/01/2027 and
+24/01/2027; build each with `access_dataset <date> --time <HH:MM>`) and writes `.../access/<version>/temporal/`:
+`grid.parquet` (R at every station, day and time), `stations.parquet` (R(60) at each cell, the evening
+ratio R(21:00)/R(12:00), the early ratio R(06:00)/R(12:00), the Saturday and Sunday ratios to the
+weekday at 12:00, the flag for stations under 10 places at 23:00, the last departure of the day's own
+trips from the timetable, and the latest departure on a 15 minute grid, from 19:00, that still reaches
+10 places in 60 minutes), `cantons.parquet` and `summary.json`. A ratio is empty for a station that
+reaches fewer than 10 places at its denominator. The bundle's `trips.parquet` carries `day_shift`
+(-1, 0, 1: which date a trip belongs to) for the last departures. `export_access` writes the grid's
+files for the page when this folder exists.

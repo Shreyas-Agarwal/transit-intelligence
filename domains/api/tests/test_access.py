@@ -45,7 +45,8 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
             "place_lon": [7.44, 7.63],
         }
     ).write_parquet(dataset / "places.parquet")
-    (tmp_path / "access" / "snap" / "timetable" / "2027-01-19").mkdir(parents=True)
+    for date in ("2027-01-19", "2027-01-24"):
+        (tmp_path / "access" / "snap" / "timetable" / date).mkdir(parents=True)
     binary = tmp_path / "access-bin"
     binary.write_text(FAKE_ENGINE.format(python=sys.executable))
     binary.chmod(binary.stat().st_mode | stat.S_IEXEC)
@@ -58,10 +59,16 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
                 "time": "12:00",
                 "depart_secs": 43200,
                 "timetable": "snap/timetable/2027-01-19",
+                "grid": {
+                    "days": {"weekday": "2027-01-19", "sunday": "2027-01-24"},
+                    "times": ["06:00", "12:00"],
+                },
             }
         )
     )
     (web / "access" / "stations.json").write_text('{"count":0}')
+    for name in ("figures.json", "temporal.json", "temporal_stations.json"):
+        (web / "access" / name).write_text("{}")
     access._places.cache_clear()
     yield tmp_path
     for engine in access._engines.values():
@@ -73,6 +80,12 @@ def test_serves_an_exported_file(data: Path) -> None:
     response = TestClient(app).get("/api/access/stations.json")
     assert response.status_code == 200
     assert response.json() == {"count": 0}
+
+
+def test_serves_the_temporal_files(data: Path) -> None:
+    client = TestClient(app)
+    for name in ("figures.json", "temporal.json", "temporal_stations.json"):
+        assert client.get(f"/api/access/{name}").status_code == 200
 
 
 def test_serves_nothing_else(data: Path) -> None:
@@ -117,3 +130,38 @@ def test_without_an_export_the_origin_is_not_found(
 ) -> None:
     monkeypatch.setenv("GTFS_S_WEB_DATA_DIR", str(tmp_path))
     assert TestClient(app).get("/api/access/origin", params={"station": 0}).status_code == 404
+
+
+def test_serves_the_values_of_a_cell_of_the_grid_and_no_other_name(data: Path) -> None:
+    folder = data / "web" / "access"
+    (folder / "cells_r7_sunday_0600.json").write_text('{"r60":[1]}')
+    (folder / "cells_r7_monday_0600.json").write_text("{}")
+    client = TestClient(app)
+    assert client.get("/api/access/cells_r7_sunday_0600.json").json() == {"r60": [1]}
+    assert client.get("/api/access/cells_r7_monday_0600.json").status_code == 404
+    assert client.get("/api/access/cells_r7_sunday_0900.json").status_code == 404
+
+
+def test_each_day_has_its_own_engine_and_the_answer_names_the_choice(data: Path) -> None:
+    client = TestClient(app)
+    weekday = client.get("/api/access/origin", params={"station": 1}).json()
+    sunday = client.get(
+        "/api/access/origin", params={"station": 1, "day": "sunday", "time": "06:00"}
+    ).json()
+    assert (weekday["day"], weekday["depart"], weekday["date"]) == (
+        "weekday",
+        "12:00",
+        "2027-01-19",
+    )
+    assert (sunday["day"], sunday["depart"], sunday["date"]) == ("sunday", "06:00", "2027-01-24")
+    assert len(access._engines) == 2
+
+
+def test_a_day_or_time_outside_the_grid_is_refused(data: Path) -> None:
+    client = TestClient(app)
+    assert (
+        client.get("/api/access/origin", params={"station": 1, "day": "monday"}).status_code == 422
+    )
+    assert (
+        client.get("/api/access/origin", params={"station": 1, "time": "03:30"}).status_code == 422
+    )

@@ -11,7 +11,7 @@ import os
 import select
 import subprocess
 import threading
-import time
+import time as time_module
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -101,7 +101,7 @@ class Engine:
             raise EngineError("The routing engine did not answer")
         return json.loads(line)
 
-    def ask(self, station: int) -> dict:
+    def ask(self, station: int, depart: int | None = None) -> dict:
         """The engine's answer for one origin: `[place, seconds]` pairs within the horizon."""
         with self._lock:
             if self._process is None or self._process.poll() is not None:
@@ -109,7 +109,7 @@ class Engine:
             process = self._process
             assert process.stdin is not None
             try:
-                process.stdin.write(f"{station}\n")
+                process.stdin.write(f"{station}\n" if depart is None else f"{station} {depart}\n")
                 process.stdin.flush()
                 return self._read(process, ANSWER_TIMEOUT_S)
             except (BrokenPipeError, OSError) as error:
@@ -127,17 +127,40 @@ class Engine:
 _engines: dict[Path, Engine] = {}
 
 
-def engine_for(about: dict) -> Engine:
-    timetable = silver.access_root() / about["timetable"]
-    if timetable not in _engines:
-        _engines[timetable] = Engine(timetable, int(about["depart_secs"]))
-    return _engines[timetable]
+def engine_for(timetable: str, depart: int) -> Engine:
+    path = silver.access_root() / timetable
+    if path not in _engines:
+        _engines[path] = Engine(path, depart)
+    return _engines[path]
 
 
-def reached_from(about: dict, station: int) -> dict:
-    """The places reached from `station` within 90 minutes at the dataset's first departure."""
-    started = time.perf_counter()
-    answer = engine_for(about).ask(station)
+class BadChoice(ValueError):
+    """A day or time the dataset has no search for."""
+
+
+def choose(about: dict, day: str | None, time: str | None) -> tuple[str, str, str]:
+    """The (day, date, time) asked for, the baseline when neither is given."""
+    grid = about.get("grid") or {"days": {"weekday": about["date"]}, "times": [about["time"]]}
+    day = day or "weekday"
+    time = time or about["time"]
+    if day not in grid["days"]:
+        raise BadChoice(f"No day called {day}; the choices are {', '.join(grid['days'])}")
+    if time not in grid["times"]:
+        raise BadChoice(f"No time {time}; the choices are {', '.join(grid['times'])}")
+    return day, grid["days"][day], time
+
+
+def reached_from(
+    about: dict, station: int, day: str | None = None, time: str | None = None
+) -> dict:
+    """The places reached from `station` within 90 minutes of a departure on one day and time of
+    the grid (the baseline when none is given)."""
+    started = time_module.perf_counter()
+    day, date, time = choose(about, day, time)
+    hours, minutes = (int(x) for x in time.split(":"))
+    depart = hours * 3600 + minutes * 60
+    timetable = f"{about['snapshot']}/timetable/{date}"
+    answer = engine_for(timetable, depart).ask(station, depart)
     if "error" in answer:
         raise KeyError(station)
     dataset = (
@@ -155,8 +178,9 @@ def reached_from(about: dict, station: int) -> dict:
     ]
     return {
         "station": station,
-        "depart": about["time"],
-        "date": about["date"],
+        "day": day,
+        "depart": time,
+        "date": date,
         "places": sorted(reached, key=lambda r: r["minutes"]),
-        "took_ms": round((time.perf_counter() - started) * 1000),
+        "took_ms": round((time_module.perf_counter() - started) * 1000),
     }

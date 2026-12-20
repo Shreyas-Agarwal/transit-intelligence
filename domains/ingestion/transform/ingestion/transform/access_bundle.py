@@ -160,7 +160,16 @@ def build_bundle(version: str, date: dt.date, out: Path | None = None) -> Path:
                 kept.append(
                     part.with_columns(
                         _shift("arrival_secs", shift), _shift("departure_secs", shift)
-                    ).select("route_key", "mode_idx", "trip_id", "arrival_secs", "departure_secs")
+                    )
+                    .with_columns(pl.lit(shift // DAY).cast(pl.Int8).alias("day_shift"))
+                    .select(
+                        "route_key",
+                        "mode_idx",
+                        "trip_id",
+                        "day_shift",
+                        "arrival_secs",
+                        "departure_secs",
+                    )
                 )
     trips_out = pl.concat(kept).rename({"mode_idx": "mode"})
     trips_out.write_parquet(tmp / "trips.parquet")

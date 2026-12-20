@@ -4,6 +4,7 @@ with the interactive schema at /docs."""
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query
@@ -378,13 +379,20 @@ ACCESS_FILES = frozenset(
         "hexagons_r7.json",
         "inequality.json",
         "network.json",
+        "figures.json",
+        "temporal.json",
+        "temporal_stations.json",
     }
 )
+# One file of values for each hexagon resolution, day and time of the grid.
+ACCESS_CELLS = re.compile(r"cells_r[67]_(weekday|saturday|sunday)_[0-2][0-9][0-5][0-9]\.json")
 
 
 @app.get("/api/access/origin")
 def access_origin(
     station: Annotated[int, Query(ge=0, description="`idx` of a station in access/stations.json")],
+    day: Annotated[str | None, Query(description="weekday, saturday or sunday")] = None,
+    time: Annotated[str | None, Query(description="HH:MM, a time of the grid")] = None,
 ) -> dict:
     """The places reachable from one station within 90 minutes, with minutes taken, at the
     dataset's first departure (one search; the answer is the earliest arrival at each place)."""
@@ -392,7 +400,9 @@ def access_origin(
     if about is None:
         raise HTTPException(404, "No access data; run export_access")
     try:
-        return access.reached_from(about, station)
+        return access.reached_from(about, station, day, time)
+    except access.BadChoice as error:
+        raise HTTPException(422, str(error)) from error
     except KeyError:
         raise HTTPException(404, f"No station {station}") from None
     except access.EngineError as error:
@@ -403,6 +413,6 @@ def access_origin(
 def access_file(name: str) -> FileResponse:
     """One of the files `export_access` wrote."""
     path = access.files_root() / name
-    if name not in ACCESS_FILES or not path.is_file():
+    if (name not in ACCESS_FILES and not ACCESS_CELLS.fullmatch(name)) or not path.is_file():
         raise HTTPException(404, f"No file {name}; run export_access")
     return FileResponse(path)

@@ -32,7 +32,7 @@ export const PAGES: Page[] = [
 		path: '/access',
 		title: 'Access — Transit Intelligence',
 		description:
-			'How many places each station in Switzerland reaches within 30, 60 and 90 minutes by public transport, how unevenly that is spread over the country, and which places reach each hexagon.',
+			'How many places each station in Switzerland reaches within 30, 60 and 90 minutes by public transport, how that changes with the time of day and the day of the week, and how unevenly it is spread over the country.',
 		api: true
 	},
 	{

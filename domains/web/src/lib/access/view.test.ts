@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest';
 import type { Network, Stations } from './data';
 import {
 	binEdges,
+	clock,
+	diffBin,
+	diffEdges,
+	diffLabels,
 	binLabels,
 	binOf,
 	cantonRows,
@@ -11,6 +15,7 @@ import {
 	nice,
 	percent,
 	pickRadius,
+	signed,
 	timeClass
 } from './view';
 
@@ -106,4 +111,50 @@ it('lists the cantons from the lowest median R(60), with the share of stations w
 		['ZH', 5, 0.5],
 		['BE', 30, 0]
 	]);
+});
+
+describe('change between two cells', () => {
+	const changes = [-120, -40, -5, 0, 3, 50, 300, -300];
+
+	it('takes three edges from the size of the changes', () => {
+		const edges = diffEdges(changes);
+		expect(edges.length).toBeGreaterThan(0);
+		expect(edges.length).toBeLessThanOrEqual(3);
+		expect(edges).toEqual([...edges].sort((a, b) => a - b));
+		expect(diffEdges([0, 0])).toEqual([]);
+	});
+
+	it('puts no change in the middle, losses below it and gains above it', () => {
+		const edges = [5, 50, 200];
+		expect([0, 4, -4, 5, -5, 60, -60, 250, -250].map((c) => diffBin(c, edges))).toEqual([
+			3, 4, 2, 4, 2, 5, 1, 6, 0
+		]);
+		expect(diffBin(7, [])).toBe(3);
+	});
+
+	it('prints the sign in every label and keeps seven entries', () => {
+		expect(diffLabels([5, 50, 200])).toEqual([
+			'−200 or more',
+			'−50–199',
+			'−5–49',
+			'no change',
+			'+5–49',
+			'+50–199',
+			'+200 or more'
+		]);
+		const short = diffLabels([5, 50]);
+		expect(short).toHaveLength(7);
+		expect(short[3]).toBe('no change');
+		expect(short.filter((l) => l.startsWith('−'))).toHaveLength(2);
+	});
+
+	it('writes a signed number', () => {
+		expect([signed(12), signed(-1234), signed(0)]).toEqual(['+12', '−1,234', '0']);
+	});
+});
+
+it('writes a clock time, with the next day marked', () => {
+	expect(clock(23 * 3600 + 41 * 60)).toBe('23:41');
+	expect(clock(25 * 3600 + 5 * 60)).toBe('01:05 (+1)');
+	expect(clock(null)).toBeNull();
 });

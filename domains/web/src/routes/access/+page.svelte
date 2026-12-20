@@ -2,25 +2,38 @@
 	import { onMount } from 'svelte';
 
 	import {
+		cellKey,
+		DAYS,
 		loadAccess,
+		loadCells,
 		loadHexagons,
 		loadOrigin,
+		loadTemporalStations,
 		TAUS,
 		type Access,
+		type Day,
 		type Hexagons,
 		type Origin,
-		type Tau
+		type Tau,
+		type TemporalStations,
+		type Values
 	} from '#lib/access/data.ts';
 	import {
 		binEdges,
 		binLabels,
 		binOf,
-		cantonRows,
+		clock,
+		DAY_LABELS,
+		diffBin,
+		diffEdges,
+		diffLabels,
+		diverging,
 		lorenzPath,
 		nearestStation,
 		percent,
 		pickRadius,
-		ramp
+		ramp,
+		signed
 	} from '#lib/access/view.ts';
 	import Header from '#lib/components/Header.svelte';
 	import PageIntro from '#lib/components/PageIntro.svelte';
@@ -37,6 +50,11 @@
 		{ value: 7, label: '5 km² cells' },
 		{ value: 6, label: '36 km² cells' }
 	] as const;
+	const MODES = [
+		{ value: 'values', label: 'Values' },
+		{ value: 'change', label: 'Change from' }
+	] as const;
+	const DAY_OPTIONS = DAYS.map((d) => ({ value: d, label: DAY_LABELS[d] }));
 	const GINIS = [6, 7, 8] as const;
 	const MATCHES = 8;
 
@@ -45,8 +63,16 @@
 	let tau = $state<Tau>(60);
 	let size = $state<number>(7);
 	let giniAt = $state<number>(7);
+	let day = $state<Day>('weekday');
+	let time = $state('12:00');
+	let mode = $state<'values' | 'change'>('values');
+	let fromDay = $state<Day>('weekday');
+	let fromTime = $state('06:00');
 	let data: Access | undefined = $state.raw();
 	let hexagons: Hexagons | undefined = $state.raw();
+	/** The values of the cells loaded so far, by resolution, day and time. */
+	let cells = $state.raw<Record<string, Values>>({});
+	let temporalStations: TemporalStations | undefined = $state.raw();
 	let map: AccessMap | undefined;
 	let error = $state('');
 	let hover = $state<number | null>(null);
@@ -59,27 +85,100 @@
 	const count = (n: number) => n.toLocaleString('en');
 	const fail = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
 
-	const values = $derived(
-		hexagons ? hexagons[`${measure}${tau}` as `r${Tau}` | `a${Tau}`] : ([] as number[])
-	);
-	/** The cells with a station set the edges; the others are not measured. */
-	const edges = $derived(binEdges(values.filter((_, i) => hexagons!.stations[i]! > 0)));
-	const labels = $derived(binLabels(edges));
-	const colours = $derived(ramp(dark));
-	const bins = $derived(
-		hexagons ? values.map((v, i) => (hexagons!.stations[i]! > 0 ? binOf(v, edges) : 0)) : []
-	);
+	const grid = $derived(data?.index.grid ?? null);
+	const timeOptions = $derived((grid?.times ?? [time]).map((t) => ({ value: t, label: t })));
+	const baseDay: Day = 'weekday';
+	const baseTime = $derived(data?.index.time ?? '12:00');
+	const key = (resolution: number, d: Day, t: string) => `${resolution}_${cellKey(d, t)}`;
+	const change = $derived(mode === 'change' && grid !== null);
+
+	// Values of the chosen cell, and of the one it is compared with.
+	function need(resolution: number, d: Day, t: string) {
+		const id = key(resolution, d, t);
+		if (!data || id in cells) return;
+		loadCells(resolution, d, t)
+			.then((values) => {
+				cells = { ...cells, [id]: values };
+			})
+			.catch(fail);
+	}
 	$effect(() => {
-		if (hexagons && map) map.setHexagons(hexagons, bins);
+		if (!hexagons || !grid) return;
+		need(size, day, time);
+		if (change) need(size, fromDay, fromTime);
+	});
+	const measureKey = $derived(`${measure}${tau}` as keyof Values);
+	const valuesOf = (d: Day, t: string): number[] | undefined => {
+		if (!hexagons) return undefined;
+		if (!grid) return hexagons[measureKey];
+		return cells[key(size, d, t)]?.[measureKey];
+	};
+	const current = $derived(valuesOf(day, time));
+	const before = $derived(change ? valuesOf(fromDay, fromTime) : undefined);
+	/** Only cells with a station are measured. */
+	const measured = (i: number) => hexagons!.stations[i]! > 0;
+
+	const edges = $derived(
+		current && hexagons ? binEdges(current.filter((_, i) => measured(i))) : []
+	);
+	const changes = $derived(current && before ? current.map((v, i) => v - before[i]!) : undefined);
+	const changeEdges = $derived(
+		changes && hexagons ? diffEdges(changes.filter((_, i) => measured(i))) : []
+	);
+	const labels = $derived(change ? diffLabels(changeEdges) : binLabels(edges));
+	const colours = $derived(change ? diverging(dark) : ramp(dark));
+	const bins = $derived.by(() => {
+		if (!hexagons || !current) return [];
+		if (change) {
+			if (!changes) return [];
+			return changes.map((v, i) => (measured(i) ? diffBin(v, changeEdges) : 3));
+		}
+		return current.map((v, i) => (measured(i) ? binOf(v, edges) : 0));
+	});
+	$effect(() => {
+		if (!hexagons || !map || bins.length !== hexagons.cells) return;
+		const loss = change;
+		map.setHexagons(hexagons, bins, () => (loss ? diverging() : ramp()));
 	});
 
-	const network = $derived(data?.network.national);
-	const share = $derived(network ? network[`share_${tau}`] : 0);
-	const inequality = $derived(data?.inequality.resolutions[String(giniAt)]);
+	const figuresOf = (d: Day, t: string) => data?.figures[cellKey(d, t)];
+	const figures = $derived(figuresOf(day, time));
+	const figuresBefore = $derived(change ? figuresOf(fromDay, fromTime) : undefined);
+	const tauAt = $derived(TAUS.indexOf(tau));
+	const share = $derived(figures?.share.CH?.[tauAt] ?? data?.network.national[`share_${tau}`] ?? 0);
+	const shareBefore = $derived(figuresBefore?.share.CH?.[tauAt]);
+	const gini = $derived(figures?.gini[String(giniAt)]?.[tauAt] ?? 0);
+	const giniBefore = $derived(figuresBefore?.gini[String(giniAt)]?.[tauAt]);
 	const lorenz = $derived(
-		(data?.inequality.resolutions['7']?.[`r${tau}`]?.lorenz ?? []) as [number, number][]
+		(figures?.lorenz[tauAt] ?? data?.inequality.resolutions['7']?.[`r${tau}`]?.lorenz ?? []) as [
+			number,
+			number
+		][]
 	);
-	const cantons = $derived(data ? cantonRows(data.stations, data.network) : []);
+	const giniList = $derived(
+		GINIS.map((g) => (figures?.gini[String(g)]?.[tauAt] ?? 0).toFixed(2)).join(', ')
+	);
+
+	const rowsOf = (d: Day, t: string) =>
+		new Map(
+			(data?.temporal?.cantons ?? [])
+				.filter((r) => r.day === d && r.time === t)
+				.map((r) => [r.canton, r])
+		);
+	const cantons = $derived.by(() => {
+		const now = rowsOf(day, time);
+		const was = change ? rowsOf(fromDay, fromTime) : new Map();
+		return [...now.values()]
+			.filter((r) => r.canton !== 'CH')
+			.sort((a, b) => a.median_r60 - b.median_r60 || a.canton.localeCompare(b.canton))
+			.map((r) => ({
+				...r,
+				delta: was.has(r.canton) ? r.median_r60 - was.get(r.canton)!.median_r60 : null,
+				pairs: figures?.share[r.canton]?.[tauAt] ?? 0
+			}));
+	});
+	const floor = $derived(grid?.floor ?? 10);
+
 	const matches = $derived.by(() => {
 		const text = query.trim().toLowerCase();
 		if (!data || text.length < 2) return [];
@@ -90,30 +189,57 @@
 		return found;
 	});
 
-	const cell = $derived(hover === null || !hexagons ? null : hover);
+	const cell = $derived(hover);
 	const reach = $derived.by(() => {
 		const places = origin?.places ?? [];
 		return TAUS.map((t) => places.filter((p) => p.minutes <= t).length);
 	});
 
-	async function choose(i: number) {
+	// A station's day: R(60) at each time, last and latest useful departures.
+	const profile = $derived.by(() => {
+		if (picked === null || !data || !temporalStations || !grid) return null;
+		const row = temporalStations.idx.indexOf(data.stations.idx[picked]!);
+		if (row < 0) return null;
+		const at = (name: string) => temporalStations?.[name]?.[row] ?? null;
+		return DAYS.map((d) => ({
+			day: d,
+			r60: grid.times.map((t) => at(`r60_${d}_${t.replace(':', '')}`)),
+			last: at(`last_departure_${d}`),
+			useful: at(`latest_useful_${d}`)
+		}));
+	});
+
+	async function ask(i: number) {
 		if (!data) return;
-		picked = i;
-		query = '';
 		const [lon, lat] = [data.stations.lon[i]!, data.stations.lat[i]!];
 		asking = true;
 		try {
-			origin = await loadOrigin(data.stations.idx[i]!);
-			if (picked === i) {
-				map?.setOrigin({ lon, lat }, origin.places);
-				map?.map.easeTo({ center: [lon, lat], zoom: Math.max(map.map.getZoom(), 7.2) });
-			}
+			const found = await loadOrigin(data.stations.idx[i]!, day, time);
+			if (picked !== i) return;
+			origin = found;
+			map?.setOrigin({ lon, lat }, found.places);
 		} catch (e) {
 			fail(e);
 		} finally {
 			asking = false;
 		}
 	}
+	function choose(i: number) {
+		if (!data) return;
+		picked = i;
+		query = '';
+		map?.map.easeTo({
+			center: [data.stations.lon[i]!, data.stations.lat[i]!],
+			zoom: Math.max(map.map.getZoom(), 7.2)
+		});
+		if (grid && !temporalStations) loadTemporalStations().then((t) => (temporalStations = t), fail);
+	}
+	// The search follows the day and time chosen.
+	$effect(() => {
+		void day;
+		void time;
+		if (picked !== null) void ask(picked);
+	});
 	function clear() {
 		picked = null;
 		origin = undefined;
@@ -122,7 +248,11 @@
 
 	$effect(() => {
 		const wanted = size;
-		if (!data || wanted === (hexagons && data.index.map_resolution)) return;
+		if (!data) return;
+		if (wanted === data.index.map_resolution) {
+			hexagons = data.hexagons;
+			return;
+		}
 		loadHexagons(wanted)
 			.then((h) => {
 				if (wanted === size) hexagons = h;
@@ -139,7 +269,7 @@
 			onClick(lon, lat, zoom) {
 				if (!data) return;
 				const found = nearestStation(data.stations, lon, lat, pickRadius(zoom, lat));
-				if (found !== null) void choose(found);
+				if (found !== null) choose(found);
 			},
 			onHover: (c) => (hover = c)
 		});
@@ -147,6 +277,7 @@
 			.then((loaded) => {
 				data = loaded;
 				hexagons = loaded.hexagons;
+				time = loaded.index.time;
 			})
 			.catch(fail);
 		return () => {
@@ -183,6 +314,49 @@
 							onChange={(v) => (tau = v)}
 						/>
 					</div>
+					{#if grid}
+						<div class="field-group">
+							<span class="caps">Day</span>
+							<Segmented
+								label="Day"
+								options={DAY_OPTIONS}
+								value={day}
+								onChange={(v) => (day = v)}
+							/>
+						</div>
+						<div class="field-group">
+							<span class="caps">First departure</span>
+							<Segmented
+								label="First departure"
+								options={timeOptions}
+								value={time}
+								onChange={(v) => (time = v)}
+							/>
+						</div>
+						<div class="field-group">
+							<span class="caps">Show</span>
+							<Segmented label="Show" options={MODES} value={mode} onChange={(v) => (mode = v)} />
+						</div>
+						{#if change}
+							<div class="field-group">
+								<span class="caps">Change from</span>
+								<Segmented
+									label="Day to compare with"
+									options={DAY_OPTIONS}
+									value={fromDay}
+									onChange={(v) => (fromDay = v)}
+								/>
+								<div class="below">
+									<Segmented
+										label="Time to compare with"
+										options={timeOptions}
+										value={fromTime}
+										onChange={(v) => (fromTime = v)}
+									/>
+								</div>
+							</div>
+						{/if}
+					{/if}
 					<div class="field-group">
 						<span class="caps">Hexagon size</span>
 						<Segmented
@@ -193,9 +367,15 @@
 						/>
 					</div>
 					<p class="hint">
-						{measure === 'r'
-							? `Places a person can reach from a station in the hexagon within ${tau} minutes (the median of the stations in it).`
-							: `Places from which a station in the hexagon can be reached within ${tau} minutes (the median of the stations in it).`}
+						{#if change}
+							{measure === 'r' ? 'Places reached' : 'Places that reach it'} within {tau} minutes on
+							{DAY_LABELS[day]} from {time}, less the same on {DAY_LABELS[fromDay]} from {fromTime}
+							(median of the stations in a hexagon).
+						{:else}
+							{measure === 'r'
+								? `Places a person can reach from a station in the hexagon within ${tau} minutes (the median of the stations in it).`
+								: `Places from which a station in the hexagon can be reached within ${tau} minutes (the median of the stations in it).`}
+						{/if}
 					</p>
 				</section>
 
@@ -206,30 +386,48 @@
 				{:else}
 					<section class="sect" aria-label="Legend">
 						<span class="caps">
-							{measure === 'r' ? 'Places reached' : 'Places that reach it'} in {tau} min
+							{#if change}
+								Change in {measure === 'r' ? 'places reached' : 'places that reach it'}, {tau} min
+							{:else}
+								{measure === 'r' ? 'Places reached' : 'Places that reach it'} in {tau} min
+							{/if}
 						</span>
-						<ol class="legend">
-							{#each labels as label, i (i)}
-								<li>
-									<span class="swatch" style:background={colours[i]}></span>
-									<span class="bin">{i}</span>
-									<span>{label}</span>
-								</li>
-							{/each}
-						</ol>
+						{#if current && (!change || changes)}
+							<ol class="legend">
+								{#each labels as label, i (i)}
+									{#if label}
+										<li>
+											<span class="swatch" style:background={colours[i]}></span>
+											<span class="bin">{change ? i - 3 : i}</span>
+											<span>{label}</span>
+										</li>
+									{/if}
+								{/each}
+							</ol>
+						{:else}
+							<p class="hint" role="status">Loading the hexagons…</p>
+						{/if}
 						<p class="hint">
-							Hexagons without a station are paler. The bin number is printed with each colour.
+							Hexagons without a station are paler. The bin number is printed with each colour{change
+								? ', negative for a loss'
+								: ''}.
 						</p>
 					</section>
 
 					<section class="sect figures" aria-live="polite">
 						<div class="figure">
 							<strong>{percent(share)}</strong>
-							<span>of all pairs of a station and a place in Switzerland are within {tau} min</span>
+							<span>
+								of all pairs of a station and a place in Switzerland are within {tau} min
+								{#if shareBefore !== undefined}(was {percent(shareBefore)}){/if}
+							</span>
 						</div>
 						<div class="figure">
-							<strong>{(inequality?.[`r${tau}`]?.gini ?? 0).toFixed(2)}</strong>
-							<span>Gini of reach over the land, hexagons of resolution {giniAt}</span>
+							<strong>{gini.toFixed(2)}</strong>
+							<span>
+								Gini of reach over the land, hexagons of resolution {giniAt}
+								{#if giniBefore !== undefined}(was {giniBefore.toFixed(2)}){/if}
+							</span>
 						</div>
 					</section>
 
@@ -264,7 +462,7 @@
 					{#if picked !== null}
 						<section class="sect" aria-live="polite">
 							<span class="caps">From {data.stations.name[picked]}</span>
-							{#if asking}
+							{#if asking && !origin}
 								<p class="hint">Searching…</p>
 							{:else if origin}
 								<div class="figures">
@@ -276,9 +474,52 @@
 									{/each}
 								</div>
 								<p class="hint">
-									One departure at {origin.depart} on {formatDate(origin.date)}, found in
-									{origin.took_ms} ms. Dots: large dark, within 30 min; middle, within 60; small, within
-									90. The hexagon colours are the median over six departures.
+									One departure at {origin.depart} on {DAY_LABELS[origin.day]}
+									{formatDate(origin.date)}, found in {origin.took_ms} ms. Dots: large dark, within 30
+									min; middle, within 60; small, within 90. The hexagon colours are the median over six
+									departures.
+								</p>
+							{/if}
+							{#if profile && grid}
+								<table class="cantons profile">
+									<caption class="caps">Places reached in 60 min, by departure</caption>
+									<thead>
+										<tr>
+											<th scope="col"></th>
+											{#each grid.times as t (t)}<th scope="col">{t}</th>{/each}
+										</tr>
+									</thead>
+									<tbody>
+										{#each profile as row (row.day)}
+											<tr>
+												<th scope="row">{DAY_LABELS[row.day]}</th>
+												{#each row.r60 as v, i (i)}
+													<td class:quiet={v !== null && v < floor}>
+														{v === null ? '–' : count(v)}
+													</td>
+												{/each}
+											</tr>
+										{/each}
+									</tbody>
+								</table>
+								<ul class="late">
+									{#each profile as row (row.day)}
+										<li>
+											<strong>{DAY_LABELS[row.day]}:</strong>
+											last departure {clock(row.last) ?? 'none'};
+											{#if row.useful === null}
+												no evening departure reaches {floor} places in 60 min
+											{:else}
+												a departure at {clock(row.useful)} still reaches {floor} or more places in 60
+												min
+											{/if}
+										</li>
+									{/each}
+								</ul>
+								<p class="hint">
+									Counts under {floor} places are marked. The latest useful departure is searched every
+									15 minutes from 19:00 and counts a walk to a nearby stop, so it can be later than the
+									station's own last departure.
 								</p>
 							{/if}
 							<button type="button" class="quiet" onclick={clear}>Clear</button>
@@ -308,9 +549,7 @@
 							The curve is resolution 7, at {tau} min: the share of all reach held by the share of land
 							with the least. The diagonal is equal access. A land hexagon with no station counts as zero,
 							so finer hexagons give a higher Gini: resolutions 6, 7 and 8 read
-							{GINIS.map((g) =>
-								(data?.inequality.resolutions[String(g)]?.[`r${tau}`]?.gini ?? 0).toFixed(2)
-							).join(', ')}.
+							{giniList}.
 						</p>
 					</section>
 
@@ -321,7 +560,8 @@
 								<tr>
 									<th scope="col">Canton</th>
 									<th scope="col">Median R(60)</th>
-									<th scope="col">None in 60</th>
+									{#if change}<th scope="col">Change</th>{/if}
+									<th scope="col">Under {floor}</th>
 									<th scope="col">Pairs in {tau}</th>
 								</tr>
 							</thead>
@@ -329,17 +569,24 @@
 								{#each cantons as row (row.canton)}
 									<tr>
 										<th scope="row">{row.canton}</th>
-										<td>{count(row.median)}</td>
-										<td>{percent(row.none)}</td>
-										<td>{percent(row.share[`share_${tau}`])}</td>
+										<td>{count(row.median_r60)}</td>
+										{#if change}<td>{row.delta === null ? '–' : signed(row.delta)}</td>{/if}
+										<td>{percent(row.share_under_floor)}</td>
+										<td>{percent(row.pairs)}</td>
 									</tr>
 								{/each}
 							</tbody>
 						</table>
+						<p class="hint">
+							“Under {floor}” is the share of the canton's stations that reach fewer than {floor}
+							places within 60 minutes.
+						</p>
 					</section>
 
 					<section class="sect">
-						<span class="caps">Most and least reach in 60 min</span>
+						<span class="caps">
+							Most reach in 60 min, {DAY_LABELS[baseDay]} from {baseTime}
+						</span>
 						<ol class="rows">
 							{#each data.index.extremes.most_connected.slice(0, 5) as row, i (row.station_name)}
 								<li class="row">
@@ -355,9 +602,11 @@
 			<footer>
 				<span>
 					What R counts: places other than the station's own that can be reached by timetabled
-					public transport, where a station group is one place. Weekday, {data
-						? `${formatDate(data.index.date)}, departures every 5 minutes from ${data.index.time}`
-						: ''}.
+					public transport, where a station group is one place. {DAY_LABELS[day]}{grid
+						? ` ${formatDate(grid.days[day])}`
+						: data
+							? ` ${formatDate(data.index.date)}`
+							: ''}, six departures five minutes apart from {time}.
 				</span>
 				<span>
 					What it does not: the walk to the first stop or from the last (a change is a flat 2
@@ -372,15 +621,28 @@
 					<strong>{hexagons.canton[cell] ?? 'Outside the cantons'}</strong>
 					{#if hexagons.stations[cell] === 0}
 						<span>No station in this hexagon</span>
-					{:else}
+					{:else if current}
 						<span>{hexagons.stations[cell]} stations</span>
 						<span>
-							reach {count(hexagons.r30[cell]!)} · {count(hexagons.r60[cell]!)} ·
-							{count(hexagons.r90[cell]!)} places in 30 · 60 · 90 min
-						</span>
-						<span>
-							reached from {count(hexagons.a30[cell]!)} · {count(hexagons.a60[cell]!)} ·
-							{count(hexagons.a90[cell]!)} stations
+							{measure === 'r' ? 'reach' : 'reached from'}
+							{count(
+								cells[key(size, day, time)]?.[`${measure}30`]?.[cell] ??
+									hexagons[`${measure}30`][cell]!
+							)}
+							·
+							{count(
+								cells[key(size, day, time)]?.[`${measure}60`]?.[cell] ??
+									hexagons[`${measure}60`][cell]!
+							)}
+							·
+							{count(
+								cells[key(size, day, time)]?.[`${measure}90`]?.[cell] ??
+									hexagons[`${measure}90`][cell]!
+							)}
+							{measure === 'r' ? 'places' : 'stations'} in 30 · 60 · 90 min
+							{#if change && before}
+								<br />change in {tau} min: {signed(Math.round(current[cell]! - before[cell]!))}
+							{/if}
 						</span>
 					{/if}
 				</div>
@@ -607,6 +869,28 @@
 	.cantons thead th {
 		font-size: 11px;
 		color: var(--ink3);
+	}
+	.below {
+		margin-top: 8px;
+	}
+	.profile {
+		margin-top: 10px;
+	}
+	.profile caption {
+		margin-bottom: 4px;
+		text-align: left;
+	}
+	.profile td.quiet {
+		color: var(--ink3);
+		font-style: italic;
+	}
+	.late {
+		margin: 8px 0 0;
+		padding: 0;
+		list-style: none;
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--ink2);
 	}
 	.stage {
 		position: relative;

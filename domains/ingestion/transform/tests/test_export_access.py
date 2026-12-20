@@ -13,6 +13,22 @@ VERSION = "gtfs_fp2027_test"
 DATE = dt.date(2027, 1, 19)
 
 
+def write_figures(folder: Path) -> None:
+    share = {
+        "origins": 1,
+        "possible_pairs": 4,
+        "share_30": 0.01,
+        "share_60": 0.02,
+        "share_90": 0.03,
+    }
+    (folder / "network.json").write_text(json.dumps({"national": share, "cantons": {"BE": share}}))
+    curve = {"gini": 0.5, "lorenz": [[0, 0], [1, 1]]}
+    taus = {"r30": curve, "r60": curve, "r90": curve}
+    (folder / "inequality.json").write_text(
+        json.dumps({"resolutions": {"6": taus, "7": taus, "8": taus}})
+    )
+
+
 @pytest.fixture
 def dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("GTFS_S_SILVER_ACCESS_DIR", str(tmp_path / "access"))
@@ -40,8 +56,7 @@ def dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     }
     for resolution in (6, 7, 8):
         pl.DataFrame(cells).write_parquet(folder / f"hexagons_r{resolution}.parquet")
-    (folder / "inequality.json").write_text('{"resolutions": {}}')
-    (folder / "network.json").write_text('{"national": {}}')
+    write_figures(folder)
     (folder / "diagnostics.json").write_text(
         json.dumps(
             {
@@ -91,3 +106,60 @@ def test_a_second_export_replaces_the_first(dataset: Path) -> None:
     (out / "access" / "stale.json").write_text("{}")
     export_access(VERSION, DATE, "1200", out)
     assert not (out / "access" / "stale.json").exists()
+
+
+def add_grid(dataset: Path, broken: bool = False) -> None:
+    """A weekday and a Sunday at 06:00 and 12:00, beside the weekday 12:00 baseline."""
+    root = dataset / "access" / VERSION
+    baseline = root / "reachability" / DATE.isoformat() / "1200"
+    for date, time in (("2027-01-19", "0600"), ("2027-01-24", "0600"), ("2027-01-24", "1200")):
+        folder = root / "reachability" / date / time
+        folder.mkdir(parents=True, exist_ok=True)
+        write_figures(folder)
+        for res in (6, 7, 8):
+            base = pl.read_parquet(baseline / f"hexagons_r{res}.parquet")
+            if broken and res == 7:
+                base = base.head(1)
+            base.with_columns(pl.col("r60") * 2).write_parquet(folder / f"hexagons_r{res}.parquet")
+    temporal = root / "temporal"
+    temporal.mkdir()
+    (temporal / "days.json").write_text('{"weekday": "2027-01-19", "sunday": "2027-01-24"}')
+    (temporal / "summary.json").write_text('{"national": {"floor": 10}}')
+    pl.DataFrame(
+        {"station_idx": [0, 0], "day": ["weekday"] * 2, "time": ["06:00", "12:00"]}
+    ).write_parquet(temporal / "grid.parquet")
+    pl.DataFrame(
+        {"station_idx": [0], "station_name": ["Bern"], "evening_ratio": [0.9123456]}
+    ).write_parquet(temporal / "stations.parquet")
+    pl.DataFrame({"canton": ["CH"], "median_r60": [5.0]}).write_parquet(
+        temporal / "cantons.parquet"
+    )
+
+
+def test_exports_a_file_of_values_for_every_cell_of_the_grid(dataset: Path) -> None:
+    add_grid(dataset)
+    target = export_access(VERSION, DATE, "1200", dataset / "web")
+
+    index = json.loads((target / "index.json").read_text())
+    assert index["grid"]["days"] == {"weekday": "2027-01-19", "sunday": "2027-01-24"}
+    assert index["grid"]["times"] == ["06:00", "12:00"]
+    assert index["grid"]["floor"] == 10
+    base = json.loads((target / "cells_r7_weekday_1200.json").read_text())
+    assert base["r60"] == [0.0, 1.2]
+    assert sorted(base) == ["a30", "a60", "a90", "r30", "r60", "r90"]
+    assert json.loads((target / "cells_r6_sunday_0600.json").read_text())["r60"] == [0.0, 2.5]
+    temporal_stations = json.loads((target / "temporal_stations.json").read_text())
+    assert temporal_stations["evening_ratio"] == [0.912]
+    assert json.loads((target / "temporal.json").read_text())["cantons"][0]["canton"] == "CH"
+    figures = json.loads((target / "figures.json").read_text())
+    assert sorted(figures) == [f"{d}_{t}" for d in ("sunday", "weekday") for t in ("0600", "1200")]
+    one = figures["sunday_0600"]
+    assert one["share"] == {"CH": [0.01, 0.02, 0.03], "BE": [0.01, 0.02, 0.03]}
+    assert one["gini"]["7"] == [0.5, 0.5, 0.5]
+    assert len(one["lorenz"]) == 3
+
+
+def test_hexagons_that_differ_from_the_baseline_stop_the_export(dataset: Path) -> None:
+    add_grid(dataset, broken=True)
+    with pytest.raises(ValueError, match="other hexagons"):
+        export_access(VERSION, DATE, "1200", dataset / "web")
