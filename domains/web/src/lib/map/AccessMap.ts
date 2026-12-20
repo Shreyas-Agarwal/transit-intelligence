@@ -35,6 +35,7 @@ export class AccessMap {
 	private loaded = false;
 	/** A picked station's reach is on the map, so the hexagons step back. */
 	private picked = false;
+	private palette: () => readonly string[] = ramp;
 	private themeWatch = new MutationObserver(() => this.paint());
 
 	constructor(
@@ -93,8 +94,9 @@ export class AccessMap {
 		});
 	}
 
-	/** Colours the cells: `bins[i]` is the bin of cell `i`. */
-	setHexagons(hexagons: Hexagons, bins: number[]) {
+	/** Colours the cells: `bins[i]` is the bin of cell `i`, `palette` gives the colour of each bin. */
+	setHexagons(hexagons: Hexagons, bins: number[], palette: () => readonly string[] = ramp) {
+		this.palette = palette;
 		const features: Feature<Polygon>[] = hexagons.outline.map((flat, i) => {
 			const ring: [number, number][] = [];
 			for (let k = 0; k < flat.length; k += 2) ring.push([flat[k]!, flat[k + 1]!]);
@@ -150,7 +152,7 @@ export class AccessMap {
 		if (!this.loaded) return;
 		const style = getComputedStyle(document.documentElement);
 		const value = (name: string) => style.getPropertyValue(name).trim();
-		const colours = ramp();
+		const colours = this.palette();
 		const set = (layer: string, prop: string, v: unknown) =>
 			this.map.setPaintProperty(layer, prop as never, v as never);
 		set('paper', 'background-color', value('--paper'));

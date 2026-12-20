@@ -7,6 +7,21 @@ import { isPublished } from '../data/api';
 export type Tau = 30 | 60 | 90;
 export const TAUS: readonly Tau[] = [30, 60, 90];
 
+export type Day = 'weekday' | 'saturday' | 'sunday';
+export const DAYS: readonly Day[] = ['weekday', 'saturday', 'sunday'];
+
+/** The grid of days and times the temporal dataset covers. */
+export interface Grid {
+	/** Day type to its date, yyyy-mm-dd. */
+	days: Record<Day, string>;
+	/** HH:MM, in order. */
+	times: string[];
+	/** Fewer places than this within 60 minutes is "almost nothing". */
+	floor: number;
+}
+
+export const cellKey = (day: Day, time: string) => `${day}_${time.replace(':', '')}`;
+
 export interface Extreme {
 	station_name: string;
 	canton: string | null;
@@ -29,7 +44,37 @@ export interface AccessIndex {
 	destination_places: number;
 	extremes: { most_connected: Extreme[]; least_connected: Extreme[] };
 	note: string;
+	grid: Grid | null;
 }
+
+/** What differs between the cells of the grid: the values of every hexagon, in file order. */
+export type Values = Record<'r30' | 'r60' | 'r90' | 'a30' | 'a60' | 'a90', number[]>;
+
+/** The figures of one day and time, in the order of 30, 60 and 90 minutes. */
+export interface Figures {
+	/** Pairs within reach, as a share: 'CH' and each canton. */
+	share: Record<string, [number, number, number]>;
+	/** By hexagon resolution. */
+	gini: Record<string, [number, number, number]>;
+	lorenz: [number, number][][];
+}
+
+export interface CantonTime {
+	canton: string;
+	day: Day;
+	time: string;
+	stations: number;
+	median_r60: number;
+	share_under_floor: number;
+}
+
+export interface Temporal {
+	cantons: CantonTime[];
+	summary: Record<string, unknown>;
+}
+
+/** Per station, in the order of `idx`; `null` where the ratio has nothing to start from. */
+export type TemporalStations = { idx: number[] } & Record<string, (number | null)[]>;
 
 /** Columns, one entry per hexagon: R is what a hexagon reaches, A how many places reach it. */
 export interface Hexagons {
@@ -102,6 +147,7 @@ export interface Reached {
 
 export interface Origin {
 	station: number;
+	day: Day;
 	depart: string;
 	date: string;
 	places: Reached[];
@@ -114,6 +160,8 @@ export interface Access {
 	stations: Stations;
 	inequality: Inequality;
 	network: Network;
+	figures: Record<string, Figures>;
+	temporal: Temporal | null;
 }
 
 export const UNAVAILABLE =
@@ -137,14 +185,21 @@ export const loadHexagons = (resolution: number) => file<Hexagons>(`hexagons_r${
 export async function loadAccess(): Promise<Access> {
 	if (isPublished()) throw new Error(UNAVAILABLE);
 	const index = await file<AccessIndex>('index.json');
-	const [hexagons, stations, inequality, network] = await Promise.all([
+	const [hexagons, stations, inequality, network, figures, temporal] = await Promise.all([
 		loadHexagons(index.map_resolution),
 		file<Stations>('stations.json'),
 		file<Inequality>('inequality.json'),
-		file<Network>('network.json')
+		file<Network>('network.json'),
+		index.grid ? file<Record<string, Figures>>('figures.json') : Promise.resolve({}),
+		index.grid ? file<Temporal>('temporal.json') : Promise.resolve(null)
 	]);
-	return { index, hexagons, stations, inequality, network };
+	return { index, hexagons, stations, inequality, network, figures, temporal };
 }
 
-export const loadOrigin = (station: number) =>
-	fetchJson<Origin>(`/api/access/origin?station=${station}`);
+export const loadCells = (resolution: number, day: Day, time: string) =>
+	file<Values>(`cells_r${resolution}_${cellKey(day, time)}.json`);
+
+export const loadTemporalStations = () => file<TemporalStations>('temporal_stations.json');
+
+export const loadOrigin = (station: number, day: Day, time: string) =>
+	fetchJson<Origin>(`/api/access/origin?station=${station}&day=${day}&time=${time}`);
