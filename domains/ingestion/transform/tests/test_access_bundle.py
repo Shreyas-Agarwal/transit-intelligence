@@ -197,6 +197,15 @@ def test_tomorrows_early_trip_is_shifted_forward_a_day(bundle):
     ]
 
 
+def test_each_trip_says_which_date_it_belongs_to(bundle):
+    frame = pl.read_parquet(bundle / "trips.parquet")
+    shift = dict(zip(frame["trip_id"], frame["day_shift"], strict=True))
+    assert shift["DAY"] == 0
+    assert shift["NIGHT"] == -1
+    assert shift["EARLY"] == 1
+    assert frame.schema["day_shift"] == pl.Int8
+
+
 def test_stations_routes_and_transfers_are_flat_and_indexed(bundle):
     stations = pl.read_parquet(bundle / "stations.parquet")
     assert stations["station_idx"].to_list() == list(range(stations.height))
