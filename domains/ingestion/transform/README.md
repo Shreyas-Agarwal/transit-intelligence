@@ -367,3 +367,28 @@ lost, the journeys by mode, the seconds to the nearest rail station by any mode,
 `places.parquet`, `cantons.parquet`, `interchanges.parquet` and `summary.json`. It stops if a station reaches more
 without a mode than with it. `export_access` adds the page's files when this folder exists. The findings are in
 [the research note](../../../docs/research/mode-dependency.md).
+
+## Closures, service cuts and lost interchanges (`access_closures`)
+
+`uv run python -m ingestion.transform.access_closures [--version V]` runs ten closed corridors, two service cuts and the
+interchanges with the highest betweenness and with the most changes, all on the weekday at 12:00. The model is in
+[ADR 0025](../../../docs/architecture/adr/0025-disruption-model.md): trips are cancelled whole and nothing replaces them,
+so losses are upper bounds. It writes `.../access/<version>/closures/`: a folder per scenario with `disruption.json` (what
+the engine takes out), `origins.parquet` (R with and without it, and the journeys lost, diverted and later, per station),
+`cantons.parquet`, `links.parquet` and `changes.parquet` (what the diverted journeys use, before and after),
+`extra.parquet` (minutes added) and `summary.json`; `times/` with the first corridor at 18:00 and on a Saturday;
+`alternatives.parquet` (each station without its busiest link); `stations.parquet`; and `summary.json`. It then builds the
+reachability dataset of each corridor and cut in `.../reachability/<date>/1200_closed_<name>/`, which `export_access`
+turns into the page's files (`--no-datasets` leaves this out). It stops if the undisturbed R(60) is not the dataset's, or
+if a station reaches more with a disruption than without.
+The whole run took 25 minutes and 1.2 GB on 19/01/2027, mostly on 6 cores. It uses every core it is given; limit it
+with `taskset`.
+
+One closure of your own prints its findings and leaves the rest as it is:
+
+```bash
+uv run python -m ingestion.transform.access_closures --between "Sargans" "Chur"
+uv run python -m ingestion.transform.access_closures --link "Spiez" "Visp" --day saturday --time 18:00
+```
+
+The findings are in [the research note](../../../docs/research/corridor-closures.md).

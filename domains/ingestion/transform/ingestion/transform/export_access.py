@@ -33,6 +33,13 @@ With a mode dataset (`access_modes`) next to it, also:
 * `modes.json`: for each removed mode the figures and the cantons, and the findings;
 * `modes_stations.json`: R(60) of each station with every mode and without each one.
 
+With closures (`access_closures`) next to it, also:
+
+* `cells_r<N>_closed_<name>.json`: the values of every hexagon at the baseline with a corridor
+  closed or a service cut;
+* `closures.json`: for each of them the figures and the cantons, and the findings of all scenarios;
+* `closures_stations.json`: R(60) of each station undisturbed and in each of them.
+
 Resolution 8 (59,000 cells) is for the Gini only and is not exported.
 """
 
@@ -49,6 +56,7 @@ import polars as pl
 
 from .access_dataset import REMOVALS, dataset_label, mode_mask
 from .access_geo import BOUNDARIES
+from .access_temporal import FLOOR
 from .silver_paths import access_root
 
 FORMAT = 1
@@ -165,6 +173,44 @@ def _modes(
     )
     timetable = root / "timetable" / date.isoformat()
     return {mode: mode_mask(timetable, mode) for mode in REMOVALS}
+
+
+def _closures(
+    root: Path, date: dt.date, depart: int, tmp: Path, write: Callable[[str, object], None]
+) -> list[dict[str, str]]:
+    """The files of the closed corridors and cut services; returns which there are."""
+    folder = root / "closures"
+    summary = json.loads((folder / "summary.json").read_text())
+    stations = pl.read_parquet(folder / "stations.parquet").sort("station_idx")
+    # Lost interchanges have findings but no map of their own.
+    mapped = [s for s in summary["scenarios"] if s["slug"] in stations.columns]
+    closed: dict[str, object] = {}
+    for slug in (s["slug"] for s in mapped):
+        dataset = root / "reachability" / date.isoformat() / dataset_label(depart, closed=slug)
+        for resolution in MAP_RESOLUTIONS:
+            write(f"cells_r{resolution}_closed_{slug}.json", _cell_values(dataset, resolution, tmp))
+        reach = pl.read_parquet(dataset / "stations.parquet").filter(pl.col("in_switzerland"))
+        closed[slug] = {
+            "figures": _figures(dataset),
+            "cantons": reach.filter(pl.col("canton").is_not_null())
+            .group_by("canton")
+            .agg(
+                pl.len().alias("stations"),
+                pl.col("r60").median().alias("median_r60"),
+                (pl.col("r60") < FLOOR).mean().alias("share_under_floor"),
+            )
+            .sort("canton")
+            .to_dicts(),
+        }
+    write("closures.json", {"closed": closed, "summary": summary})
+    write(
+        "closures_stations.json",
+        {
+            ("idx" if c == "station_idx" else c): stations[c].to_list()
+            for c in ("station_idx", "all", *closed)
+        },
+    )
+    return [{k: s[k] for k in ("slug", "kind", "name")} for s in mapped]
 
 
 def _temporal(root: Path, tmp: Path, write: Callable[[str, object], None]) -> dict[str, object]:
@@ -301,6 +347,8 @@ def export_access(version: str, date: dt.date, label: str, out: Path) -> Path:
     depart = int(diagnostics["depart_secs"])
     has_modes = (root / "modes" / "summary.json").exists()
     without = _modes(root, date, depart, tmp, write) if has_modes else None
+    has_closures = (root / "closures" / "summary.json").exists()
+    closed = _closures(root, date, depart, tmp, write) if has_closures else None
     grid = _temporal(root, tmp, write) if (root / "temporal" / "summary.json").exists() else None
     write(
         "index.json",
@@ -323,6 +371,8 @@ def export_access(version: str, date: dt.date, label: str, out: Path) -> Path:
             "grid": grid,
             # What can be removed, with the mode mask the engine takes for it.
             "without": without,
+            # The corridors that can be closed and the services that can be cut.
+            "closed": closed,
         },
     )
     shutil.rmtree(target, ignore_errors=True)
