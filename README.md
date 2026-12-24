@@ -21,6 +21,7 @@ Every station is an origin and every one of the 23,490 places in Switzerland is 
 - **The map.** H3 hexagons at resolution 6 (36 km²) or 7 (5 km²), coloured by places reachable within 30, 60 or 90 minutes, from a station or towards it.
 - **Time.** Weekday, Saturday and Sunday, first departures from 06:00 to 23:00. Any cell can be compared with any other ("change from"), so the evening collapse of rural service becomes a map, not a statistic.
 - **One station.** Pick a station and the places it reaches are drawn on top, with its profile through the day.
+- **Without a mode.** Take out buses, trains, trams, ferries or cable cars and see what reach is left, or what is lost. It is a thought experiment: nothing replaces the missing mode.
 - **Inequality.** A land-weighted Gini and Lorenz curve at resolutions 6, 7 and 8, shown side by side because the coefficient depends on the cell size.
 
 <table>
@@ -31,6 +32,10 @@ Every station is an origin and every one of the 23,490 places in Switzerland is 
   <tr>
     <td width="50%"><img src="docs/assets/access-station.png" alt="The places reachable within 90 minutes from one station in Chur, drawn over the hexagons" /><br><sub>One station (Chur) and the places it reaches.</sub></td>
     <td width="50%"><img src="docs/assets/municipalities.png" alt="Swiss municipalities coloured by places reached in 60 minutes, the lowest tenth outlined" /><br><sub>Municipalities, with the lowest tenth of reach outlined.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/access-no-rail.png" alt="Places lost within 60 minutes when every train is taken out, weekday 12:00, darkest around Zürich and Bern and along the main lines" /><br><sub>What is lost without trains: half of all connections within an hour.</sub></td>
+    <td width="50%"><img src="docs/assets/access-no-bus.png" alt="Places still reached within 60 minutes when every bus is taken out, weekday 12:00: scattered hexagons along railway lines" /><br><sub>What is left without buses: scattered cells, mostly along the railways.</sub></td>
   </tr>
 </table>
 
@@ -57,6 +62,7 @@ From the [research notes](docs/research/). Timetable year 2027 unless stated.
 | How unequal is reach? | Median R(60) of a station is 678 places in canton Zürich and 17 in Obwalden. 7.5% of Swiss stations reach no place within an hour. |
 | What happens at night? | At 23:00 on a weekday, 40% of stations that have service at noon reach fewer than 10 places within an hour. The median station reaches 14. |
 | Where does the evening hit hardest? | The median station in Appenzell Innerrhoden keeps none of its noon reach at 21:00; Jura keeps 7%. Basel-Stadt and Geneva keep 81%. |
+| What does reach rest on? | On a weekday at noon, 68% of journeys within an hour ride more than one mode, and 65% of those with a train start on a bus. Without trains, 52% of connections within an hour are lost. |
 | Do delays grow linearly? | No. In Zürich, holding a tram ten times longer (3 to 30 minutes) passes on more than 300 times the lateness. |
 | Does the walking limit matter? | Allowing walks up to 250 m instead of listed transfers only cuts Zürich's single points of failure from 58 to 43; up to 400 m, to 20. |
 
