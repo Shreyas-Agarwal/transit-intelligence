@@ -369,7 +369,7 @@ Each discovered GTFS version is an independent work item. There is no data depen
 
 #### Model
 
-```
+```text
 ckan invocation (holds updater lock)
 │
 ├── discover eligible versions (sorted oldest-first)
@@ -404,9 +404,9 @@ Both are wrapped in `tokio::task::spawn_blocking`, which offloads them to Tokio'
 
 Only the following operations happen after all tasks complete (in the main task — no concurrent access):
 
-- Collect results into the `installed` `BTreeMap`
-- `advance_latest_if_needed` — computes `max()` over verified version IDs, writes the symlink
-- `rebuild_manifest` + `write_manifest` — writes `.manifest.json`
+* Collect results into the `installed` `BTreeMap`
+* `advance_latest_if_needed` — computes `max()` over verified version IDs, writes the symlink
+* `rebuild_manifest` + `write_manifest` — writes `.manifest.json`
 
 This preserves all correctness invariants from §§4–7 and §11 without needing a lock between workers.
 
@@ -419,7 +419,7 @@ Example: if `20260819`, `20260812`, and `20260805` all complete in reverse order
 #### Configuration
 
 | Env var | Default | Description |
-|---|---|---|
+| --- | --- | --- |
 | `GTFS_S_MAX_CONCURRENT_VERSIONS` | `min(4, available_parallelism)` | Maximum number of GTFS versions simultaneously in-flight. Each active version holds one HTTP connection and up to ~150–300 MB of staging disk space. |
 
 Setting it to `1` restores fully sequential behaviour for resource-constrained hosts.
@@ -427,7 +427,7 @@ Setting it to `1` restores fully sequential behaviour for resource-constrained h
 #### Benchmark (debug build, synthetic 50k-row GTFS fixtures, 3 MB/zip)
 
 | Mode | 4 versions total time | Per-version (apparent) | Relative |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Sequential (`max=1`) | 8.07 s | 2.02 s | 1.0× (baseline) |
 | Concurrent `max=2` | 5.58 s | 1.40 s | ~1.4× speedup |
 | Concurrent `max=4` | 3.99 s | 1.00 s | **~2.0× speedup** |
@@ -484,10 +484,10 @@ Still open:
 
 ---
 
-## Status
+## Implementation status
 
 **Implemented.** The `ckan` crate under `domains/ingestion/extract/ckan` fully implements this design:
 
-- §§1–7: CKAN-based version detection, download → verify → extract → validate(archive) → Parquet conversion → atomic publish pipeline, manifest/sidecar scheme, symlink management.
-- §11 (locking) and §12 (recovery).
-- **§11.5 (concurrent execution model):** bounded dataset-level concurrency via `Arc<Semaphore>` + `tokio::task::JoinSet` + `spawn_blocking` for CPU-heavy stages. Configurable via `GTFS_S_MAX_CONCURRENT_VERSIONS` (default `min(4, available_parallelism)`).
+* §§1–7: CKAN-based version detection, download → verify → extract → validate(archive) → Parquet conversion → atomic publish pipeline, manifest/sidecar scheme, symlink management.
+* §11 (locking) and §12 (recovery).
+* **§11.5 (concurrent execution model):** bounded dataset-level concurrency via `Arc<Semaphore>` + `tokio::task::JoinSet` + `spawn_blocking` for CPU-heavy stages. Configurable via `GTFS_S_MAX_CONCURRENT_VERSIONS` (default `min(4, available_parallelism)`).
