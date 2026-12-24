@@ -352,3 +352,18 @@ the timetable has no population; the engine's `access hubs` command finds each s
 them (weekday 12:00, six departures, up to four hours). The index is the mean of five percentile ranks with
 equal weights, not tuned. `export_access` adds `municipalities.json` and `frequency.json` to the web data.
 Run it after `access_dataset` and before `export_access`; with the engine built (`cargo build --release -p access`).
+
+## The network without a mode (`access_modes`)
+
+`access_dataset <date> --without bus|rail|tram|ferry|cable` builds the reachability dataset with a mode taken out
+(`cable` is cable cars and funiculars), next to the baseline in `.../reachability/<date>/1200_no_<mode>/`. The five
+are independent and can run side by side (about 45 s each alone, 2 min 14 s for all five, three at a time).
+
+`uv run python -m ingestion.transform.access_modes [--version V]` then compares them with the baseline (weekday
+19/01/2027, 12:00) and asks the engine what the journeys are made of (`access modes`, which rebuilds the earliest
+journey to every place within 60 minutes for every station and departure, 43 million in 34 s). It writes
+`.../access/<version>/modes/`: `stations.parquet` (R and typical reach with and without each mode, the share of R(60)
+lost, the journeys by mode, the seconds to the nearest rail station by any mode, by bus and on foot),
+`places.parquet`, `cantons.parquet`, `interchanges.parquet` and `summary.json`. It stops if a station reaches more
+without a mode than with it. `export_access` adds the page's files when this folder exists. The findings are in
+[the research note](../../../docs/research/mode-dependency.md).
