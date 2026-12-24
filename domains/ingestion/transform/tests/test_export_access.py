@@ -167,6 +167,32 @@ def test_hexagons_that_differ_from_the_baseline_stop_the_export(dataset: Path) -
         export_access(VERSION, DATE, "1200", dataset / "web")
 
 
+def test_exports_the_closures_that_have_a_map(dataset: Path) -> None:
+    root = dataset / "access" / VERSION
+    baseline = root / "reachability" / DATE.isoformat() / "1200"
+    shutil.copytree(baseline, baseline.with_name("1200_closed_a-b"))
+    (root / "closures").mkdir()
+    names = [("a-b", "corridor", "A–B"), ("no-change-a", "interchange", "A")]
+    scenarios = [{"slug": s, "kind": k, "name": n, "lost": 0.1} for s, k, n in names]
+    (root / "closures" / "summary.json").write_text(json.dumps({"scenarios": scenarios}))
+    pl.DataFrame({"station_idx": [0], "all": [5.0], "a-b": [2.0]}).write_parquet(
+        root / "closures" / "stations.parquet"
+    )
+
+    target = export_access(VERSION, DATE, "1200", dataset / "web")
+    index = json.loads((target / "index.json").read_text())
+    assert index["closed"] == [{"slug": "a-b", "kind": "corridor", "name": "A–B"}]
+    closures = json.loads((target / "closures.json").read_text())
+    assert list(closures["closed"]) == ["a-b"]
+    assert closures["closed"]["a-b"]["cantons"] == [
+        {"canton": "BE", "stations": 1, "median_r60": 5.0, "share_under_floor": 1.0}
+    ]
+    assert len(closures["summary"]["scenarios"]) == 2
+    assert json.loads((target / "cells_r7_closed_a-b.json").read_text())["r60"] == [0.0, 1.2]
+    stations = json.loads((target / "closures_stations.json").read_text())
+    assert stations == {"idx": [0], "all": [5.0], "a-b": [2.0]}
+
+
 def test_exports_the_network_without_each_mode(dataset: Path) -> None:
     root = dataset / "access" / VERSION
     baseline = root / "reachability" / DATE.isoformat() / "1200"

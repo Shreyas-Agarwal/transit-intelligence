@@ -178,7 +178,7 @@ fn write_switches(path: &Path, tt: &Timetable, switches: &Switches) -> Result<()
     )
 }
 
-fn write(path: &Path, fields: Vec<Field>, columns: Vec<ArrayRef>) -> Result<()> {
+pub fn write(path: &Path, fields: Vec<Field>, columns: Vec<ArrayRef>) -> Result<()> {
     let schema = Arc::new(Schema::new(fields));
     let batch = RecordBatch::try_new(Arc::clone(&schema), columns)?;
     let tmp = path.with_extension("parquet.tmp");

@@ -53,6 +53,14 @@ export interface AccessIndex {
 	grid: Grid | null;
 	/** The modes that can be taken out, at the baseline only; null when that was not computed. */
 	without: Record<Removal, number> | null;
+	/** The corridors that can be closed and the services that can be cut, at the baseline only. */
+	closed: Closure[] | null;
+}
+
+export interface Closure {
+	slug: string;
+	kind: 'corridor' | 'service' | 'interchange';
+	name: string;
 }
 
 /** What differs between the cells of the grid: the values of every hexagon, in file order. */
@@ -104,6 +112,46 @@ export interface ModeData {
 
 /** R(60) per station, in the order of `idx`: with every mode, and without each one. */
 export type ModeStations = { idx: number[] } & Record<'all' | Removal, number[]>;
+
+export interface LinkGain {
+	a: string;
+	b: string;
+	mode: string;
+	before: number;
+	after: number;
+	gain: number;
+}
+
+/** What a scenario does to the journeys within 90 minutes; shares are of all of them. */
+export interface ClosureFindings extends Closure {
+	cancelled_trips: number;
+	lost: number;
+	diverted: number;
+	later: number;
+	/** The share of all R(60) that is gone. */
+	r60_lost: number;
+	/** Minutes added to the diverted journeys that are later at all. */
+	extra_minutes: { later: { p50: number | null; p90: number | null } };
+	stations_losing_half: number;
+	links_most: LinkGain[];
+	changes_most: { station: string; gain: number }[];
+	/** Of an interchange, its place among the stations by changes made and by betweenness. */
+	rank_changes?: number;
+}
+
+export interface ClosureData {
+	closed: Record<
+		string,
+		{ figures: Figures; cantons: Pick<CantonTime, 'canton' | 'median_r60' | 'share_under_floor'>[] }
+	>;
+	summary: {
+		scenarios: ClosureFindings[];
+		alternatives: { stations: number; losing_over_half: number; only_link: number };
+	};
+}
+
+/** R(60) per station, in the order of `idx`: `all` undisturbed, and by closure. */
+export type ClosureStations = { idx: number[]; all: number[] } & Record<string, number[]>;
 
 /** Per station, in the order of `idx`; `null` where the ratio has nothing to start from. */
 export type TemporalStations = { idx: number[] } & Record<string, (number | null)[]>;
@@ -183,6 +231,7 @@ export interface Origin {
 	depart: string;
 	date: string;
 	without: Removal | null;
+	closed: string | null;
 	places: Reached[];
 	took_ms: number;
 }
@@ -196,6 +245,7 @@ export interface Access {
 	figures: Record<string, Figures>;
 	temporal: Temporal | null;
 	modes: ModeData | null;
+	closures: ClosureData | null;
 }
 
 export const UNAVAILABLE =
@@ -219,30 +269,41 @@ export const loadHexagons = (resolution: number) => file<Hexagons>(`hexagons_r${
 export async function loadAccess(): Promise<Access> {
 	if (isPublished()) throw new Error(UNAVAILABLE);
 	const index = await file<AccessIndex>('index.json');
-	const [hexagons, stations, inequality, network, figures, temporal, modes] = await Promise.all([
-		loadHexagons(index.map_resolution),
-		file<Stations>('stations.json'),
-		file<Inequality>('inequality.json'),
-		file<Network>('network.json'),
-		index.grid ? file<Record<string, Figures>>('figures.json') : Promise.resolve({}),
-		index.grid ? file<Temporal>('temporal.json') : Promise.resolve(null),
-		index.without ? file<ModeData>('modes.json') : Promise.resolve(null)
-	]);
-	return { index, hexagons, stations, inequality, network, figures, temporal, modes };
+	const [hexagons, stations, inequality, network, figures, temporal, modes, closures] =
+		await Promise.all([
+			loadHexagons(index.map_resolution),
+			file<Stations>('stations.json'),
+			file<Inequality>('inequality.json'),
+			file<Network>('network.json'),
+			index.grid ? file<Record<string, Figures>>('figures.json') : Promise.resolve({}),
+			index.grid ? file<Temporal>('temporal.json') : Promise.resolve(null),
+			index.without ? file<ModeData>('modes.json') : Promise.resolve(null),
+			index.closed ? file<ClosureData>('closures.json') : Promise.resolve(null)
+		]);
+	return { index, hexagons, stations, inequality, network, figures, temporal, modes, closures };
 }
 
-/** `cell` is a `cellKey`, or `no_<mode>`. */
+/** `cell` is a `cellKey`, `no_<mode>` or `closed_<name>`. */
 export const loadCells = (resolution: number, cell: string) =>
 	file<Values>(`cells_r${resolution}_${cell}.json`);
 
 export const loadModeStations = () => file<ModeStations>('modes_stations.json');
 
+export const loadClosureStations = () => file<ClosureStations>('closures_stations.json');
+
 export const loadTemporalStations = () => file<TemporalStations>('temporal_stations.json');
 
-export const loadOrigin = (station: number, day: Day, time: string, without: Removal | null) =>
+export const loadOrigin = (
+	station: number,
+	day: Day,
+	time: string,
+	without: Removal | null,
+	closed: string | null
+) =>
 	fetchJson<Origin>(
 		`/api/access/origin?station=${station}&day=${day}&time=${time}` +
-			(without ? `&without=${without}` : '')
+			(without ? `&without=${without}` : '') +
+			(closed ? `&closed=${closed}` : '')
 	);
 
 /** One municipality's figures, as `municipalities.json` carries them in its features. */

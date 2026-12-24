@@ -1,5 +1,5 @@
 /** What the Access page works out from its files: bins, labels, the table of cantons, picking. */
-import type { Municipality, Network, Share, Stations, Tau } from './data';
+import type { ClosureStations, Municipality, Network, Share, Stations, Tau } from './data';
 
 /** The seven bins of a heatmap: none, then six steps up. */
 export const BINS = 7;
@@ -226,6 +226,15 @@ export const REMOVAL_LABELS = {
 	ferry: 'ferries',
 	cable: 'cable cars and funiculars'
 } as const;
+
+/** The closures that take reach from a station (a row of the table), the largest loss first. */
+export function closureLosses(table: ClosureStations, row: number, slugs: readonly string[]) {
+	const all = table.all[row]!;
+	return slugs
+		.map((slug) => ({ slug, after: table[slug]?.[row] ?? all }))
+		.filter((c) => c.after < all)
+		.sort((a, b) => a.after - b.after || a.slug.localeCompare(b.slug));
+}
 
 /** The modes most journeys ride, the most used first: "bus 95%, rail 62%, tram 17%". */
 export const usesText = (uses: Record<string, number>, top = 3) =>

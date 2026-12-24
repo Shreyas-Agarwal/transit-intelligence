@@ -124,14 +124,23 @@ def mode_mask(timetable: Path, without: str | None) -> int:
     return ALL_MODES & ~sum(1 << i for i, name in enumerate(names) if name in removed)
 
 
-def dataset_label(depart: int, without: str | None = None) -> str:
-    """The folder of a dataset: "1200", or "1200_no_bus" with a mode removed."""
+def dataset_label(depart: int, without: str | None = None, closed: str | None = None) -> str:
+    """The folder of a dataset: "1200", "1200_no_bus" with a mode removed, or "1200_closed_<name>"
+    with a disruption (`access_closures`)."""
     label = f"{depart // 3600:02d}{depart % 3600 // 60:02d}"
+    if closed:
+        return f"{label}_closed_{closed}"
     return f"{label}_no_{without}" if without else label
 
 
 def run_engine(
-    timetable: Path, out: Path, depart: int, window: int, step: int, modes: int = ALL_MODES
+    timetable: Path,
+    out: Path,
+    depart: int,
+    window: int,
+    step: int,
+    modes: int = ALL_MODES,
+    disruption: Path | None = None,
 ) -> dict:
     subprocess.run(
         [
@@ -150,6 +159,7 @@ def run_engine(
             "0",
             "--modes",
             str(modes),
+            *(["--disruption", str(disruption)] if disruption else []),
         ],
         check=True,
         capture_output=True,
@@ -165,20 +175,23 @@ def build_dataset(
     window: int = 1800,
     step: int = 300,
     without: str | None = None,
+    closed: tuple[str, Path] | None = None,
     out: Path | None = None,
 ) -> Path:
+    """`closed` is the name and the `disruption.json` of what is taken out of the timetable."""
     root = access_root() / version
     timetable = root / "timetable" / date.isoformat()
     if not (timetable / "meta.json").exists():
         build_bundle(version, date)
-    label = dataset_label(depart, without)
+    name, disruption = closed or (None, None)
+    label = dataset_label(depart, without, name)
     out = out or root / "reachability" / date.isoformat() / label
     tmp = out.with_name(out.name + ".tmp")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
 
     modes = mode_mask(timetable, without)
-    engine = run_engine(timetable, tmp / "engine", depart, window, step, modes)
+    engine = run_engine(timetable, tmp / "engine", depart, window, step, modes, disruption)
     samples = pl.read_parquet(tmp / "engine" / "samples.parquet")
     typical = pl.read_parquet(tmp / "engine" / "typical.parquet")
     destinations = pl.read_parquet(tmp / "engine" / "destinations.parquet")
@@ -239,6 +252,7 @@ def build_dataset(
         "window_secs": window,
         "step_secs": step,
         "without": without,
+        "closed": name,
         "engine": engine,
         "checks": checks,
         "extremes": _extremes(ch),

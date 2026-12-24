@@ -98,21 +98,26 @@ fn reference(
     modes: u32,
 ) -> Vec<i32> {
     let n = input.place_of.len();
-    // best[s][0]: by vehicle, best[s][1]: on foot (and the origin itself).
-    let mut best = vec![[NEVER; 2]; n];
+    // best[s][0]: by vehicle, best[s][1]: on foot after a ride, best[s][2]: on foot from the
+    // origin (and the origin itself). Only the last may go on where no change is possible.
+    let mut best = vec![[NEVER; 3]; n];
     let mut heap = BinaryHeap::new();
-    best[origin as usize][1] = depart;
-    heap.push(Reverse((depart, origin, 1usize)));
+    best[origin as usize][2] = depart;
+    heap.push(Reverse((depart, origin, 2usize)));
     while let Some(Reverse((t, s, kind))) = heap.pop() {
         if t > best[s as usize][kind] {
             continue;
         }
+        if kind != 2 && input.no_change.get(s as usize) == Some(&true) {
+            continue;
+        }
         let ready = if kind == 0 { t + change } else { t };
+        let on_foot = kind.max(1);
         for &(from, to, secs) in &input.transfers {
             let arrive = t + secs;
-            if from == s && arrive <= limit && arrive < best[to as usize][1] {
-                best[to as usize][1] = arrive;
-                heap.push(Reverse((arrive, to, 1)));
+            if from == s && arrive <= limit && arrive < best[to as usize][on_foot] {
+                best[to as usize][on_foot] = arrive;
+                heap.push(Reverse((arrive, to, on_foot)));
             }
         }
         for trip in &input.trips {
@@ -133,7 +138,7 @@ fn reference(
             }
         }
     }
-    best.iter().map(|b| b[0].min(b[1])).collect()
+    best.iter().map(|b| b[0].min(b[1]).min(b[2])).collect()
 }
 
 /// A journey is valid if it starts at the origin, each leg starts where the last ended, every ride
@@ -291,6 +296,7 @@ fn a_later_foot_arrival_can_beat_an_earlier_vehicle_arrival() {
         ],
         // Origin 0 walks to 2 (50 s) and 2 walks to 1 (100 s): foot arrival at 1 at 150.
         transfers: vec![(0, 2, 50), (2, 1, 100)],
+        ..Input::default()
     };
     let tt = Timetable::build(input.clone());
     let mut scratch = Scratch::new(&tt, 6);
@@ -548,4 +554,169 @@ fn the_typical_time_to_a_hub_is_the_median_of_the_earliest_arrivals_at_its_stati
             }
         }
     }
+}
+
+#[test]
+fn engine_equals_reference_when_trips_are_cancelled_and_stations_allow_no_change() {
+    use access::alternatives::median;
+    use access::compare::{Scenario, Totals, compare};
+    use access::disruption::Disruption;
+    let taus = [1800, 3600];
+    let (mut lost, mut diverted) = (0, 0);
+    for seed in 1..=300u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9FB2_1C65_1E98_DF25) | 1);
+        let input = random_input(&mut rng);
+        let n = input.place_of.len();
+        let taken_out = Disruption {
+            trips: input.trips.len(),
+            cancelled: (0..input.trips.len() as u32)
+                .filter(|_| rng.below(4) == 0)
+                .collect(),
+            no_change: (0..n as u32).filter(|_| rng.below(4) == 0).collect(),
+        };
+        let after = taken_out.apply(input.clone()).unwrap();
+        assert_eq!(
+            after.trips.len() + taken_out.cancelled.len(),
+            input.trips.len()
+        );
+        let tt = Timetable::build(input.clone());
+        // The second takes nothing out, and must change nothing next to the first.
+        let nothing = Disruption {
+            trips: input.trips.len(),
+            ..Disruption::default()
+        };
+        let scenarios = [&taken_out, &nothing].map(|d| Scenario {
+            after: Timetable::build(d.apply(input.clone()).unwrap()),
+            cancelled: d.cancelled_trips().unwrap(),
+        });
+        let closed = &scenarios[0].after;
+        let change = rng.range(0, 300);
+        let params = Params {
+            max_rounds: 20,
+            horizon_s: 3600,
+            change_s: change,
+            mode_mask: u32::MAX,
+        };
+        let mut scratch = (Scratch::new(&tt, 20), Scratch::new(&tt, 20));
+        for origin in 0..n as u32 {
+            let depart = rng.range(6 * 3600, 9 * 3600);
+            let was = reference(&input, origin, depart, change, depart + 3600, u32::MAX);
+            let is = reference(&after, origin, depart, change, depart + 3600, u32::MAX);
+            let mut totals = [Totals::default(), Totals::default()];
+            let all = compare(
+                &tt,
+                &scenarios,
+                &mut scratch,
+                origin,
+                &[depart],
+                params,
+                &taus,
+                &mut totals,
+                None,
+            );
+            let (got, untouched) = (&all.effects[0], &all.effects[1]);
+            assert_eq!((untouched.lost, untouched.diverted), (0, 0));
+            assert_eq!(untouched.after, all.before);
+            let within = |a: &[i32], tau: i32| {
+                (0..n)
+                    .filter(|&s| s != origin as usize && a[s] != NEVER && a[s] - depart <= tau)
+                    .count() as u32
+            };
+            assert_eq!(all.before[0], taus.map(|t| within(&was, t)), "seed {seed}");
+            assert_eq!(got.after[0], taus.map(|t| within(&is, t)), "seed {seed}");
+            let mut want = (0, 0, 0);
+            for s in (0..n).filter(|&s| s != origin as usize && was[s] != NEVER) {
+                match is[s] {
+                    NEVER => want.0 += 1,
+                    a if a > was[s] => {
+                        want.1 += 1;
+                        want.2 += (a - was[s]) as u64;
+                    }
+                    a => assert_eq!(a, was[s]),
+                }
+            }
+            assert_eq!((got.lost, got.later, got.extra_s), want, "seed {seed}");
+            assert!(got.diverted >= got.later);
+            assert_eq!(totals[0].extra.iter().sum::<u64>(), u64::from(got.diverted));
+            // The journeys on the disrupted timetable are real, and change only where they may.
+            query(closed, &mut scratch.1, origin, depart, params);
+            for s in (0..n as u32).filter(|&s| s != origin && is[s as usize] != NEVER) {
+                let legs = journey(closed, &scratch.1, origin, s).unwrap();
+                check_journey(closed, &legs, origin, s, depart, change);
+                let first = legs
+                    .iter()
+                    .position(|l| matches!(l.via, Via::Ride { .. }))
+                    .unwrap_or(legs.len());
+                assert!(
+                    legs.iter()
+                        .skip(first + 1)
+                        .all(|l| !after.no_change[l.from as usize]),
+                    "seed {seed}: a change where none is possible"
+                );
+            }
+            lost += got.lost;
+            diverted += got.diverted;
+        }
+    }
+    assert!(
+        lost > 500 && diverted > 200,
+        "only {lost} lost and {diverted} diverted"
+    );
+    assert!((median(&[4, 1, 3, 2]) - 2.5).abs() < f64::EPSILON);
+}
+
+#[test]
+fn closing_the_busiest_link_equals_cancelling_every_trip_over_it() {
+    use access::alternatives::{busiest_link, without_link};
+    let mut found = 0;
+    for seed in 1..=200u64 {
+        let mut rng = Rng(seed.wrapping_mul(0xC2B2_AE3D_27D4_EB4F) | 1);
+        let input = random_input(&mut rng);
+        let tt = Timetable::build(input.clone());
+        let mut scratch = Scratch::new(&tt, 20);
+        let params = Params {
+            max_rounds: 20,
+            horizon_s: 3600,
+            ..Params::default()
+        };
+        let over = |stops: &[u32], a: u32, b: u32| {
+            stops
+                .windows(2)
+                .any(|w| (w[0], w[1]) == (a, b) || (w[0], w[1]) == (b, a))
+        };
+        for origin in 0..tt.n_stations as u32 {
+            let count = |to: u32| {
+                input
+                    .trips
+                    .iter()
+                    .filter(|t| over(&t.stops, origin, to))
+                    .count() as u32
+            };
+            let most = (0..tt.n_stations as u32)
+                .filter(|&to| to != origin)
+                .map(|to| (count(to), std::cmp::Reverse(to)))
+                .max()
+                .unwrap();
+            let Some(link) = busiest_link(&tt, origin) else {
+                assert_eq!(most.0, 0, "seed {seed}");
+                continue;
+            };
+            assert_eq!((link.trips, link.to), (most.0, most.1.0), "seed {seed}");
+            let mut rest = input.clone();
+            rest.trips.retain(|t| !over(&t.stops, origin, link.to));
+            let depart = rng.range(6 * 3600, 9 * 3600);
+            let (with, without) =
+                without_link(&tt, &mut scratch, origin, &link, &[depart], params, 3600);
+            for (input, got) in [(&input, with), (&rest, without)] {
+                let want = reference(input, origin, depart, 120, depart + 3600, u32::MAX)
+                    .iter()
+                    .enumerate()
+                    .filter(|&(s, &a)| s != origin as usize && a != NEVER)
+                    .count() as u32;
+                assert_eq!(got, vec![want], "seed {seed} origin {origin}");
+            }
+            found += 1;
+        }
+    }
+    assert!(found > 500);
 }

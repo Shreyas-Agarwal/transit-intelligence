@@ -22,6 +22,10 @@ print(json.dumps({{"ready": True, "stations": 3}}), flush=True)
 for line in sys.stdin:
     words = line.split()
     station = int(words[0])
+    if "--disruption" in sys.argv:
+        print(json.dumps({{"station": station, "depart": 43200,
+                           "places": [[1, 1800]]}}), flush=True)
+        continue
     if len(words) == 3:  # a mode mask: only place 0 is left
         print(json.dumps({{"station": station, "depart": 43200,
                            "places": [[0, int(words[2])]]}}), flush=True)
@@ -62,6 +66,7 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
                 "date": "2027-01-19",
                 "time": "12:00",
                 "depart_secs": 43200,
+                "closed": [{"slug": "a-b"}, {"slug": "c"}],
                 "timetable": "snap/timetable/2027-01-19",
                 "grid": {
                     "days": {"weekday": "2027-01-19", "sunday": "2027-01-24"},
@@ -80,6 +85,8 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         "frequency.json",
         "modes.json",
         "modes_stations.json",
+        "closures.json",
+        "closures_stations.json",
     ):
         (web / "access" / name).write_text("{}")
     access._places.cache_clear()
@@ -105,6 +112,8 @@ def test_serves_the_temporal_files(data: Path) -> None:
         "frequency.json",
         "modes.json",
         "modes_stations.json",
+        "closures.json",
+        "closures_stations.json",
     ):
         assert client.get(f"/api/access/{name}").status_code == 200
 
@@ -215,3 +224,42 @@ def test_serves_the_values_without_a_mode(data: Path) -> None:
     client = TestClient(app)
     assert client.get("/api/access/cells_r7_no_bus.json").json() == {"r60": [0]}
     assert client.get("/api/access/cells_r7_no_plane.json").status_code == 404
+
+
+def test_a_corridor_can_be_closed_at_the_baseline(data: Path) -> None:
+    client = TestClient(app)
+    whole = client.get("/api/access/origin", params={"station": 1}).json()
+    shut = client.get("/api/access/origin", params={"station": 1, "closed": "a-b"}).json()
+    # The stand-in leaves only place 1 when it is started with a disruption.
+    assert (whole["closed"], len(whole["places"])) == (None, 2)
+    assert shut["closed"] == "a-b"
+    assert [p["name"] for p in shut["places"]] == ["Thun"]
+
+
+def test_one_disrupted_timetable_is_kept_at_a_time(data: Path) -> None:
+    client = TestClient(app)
+    for params in ({}, {"closed": "a-b"}, {"closed": "c"}, {"closed": "a-b"}, {}):
+        response = client.get("/api/access/origin", params={"station": 1, **params})
+        assert response.status_code == 200
+    names = [d.parent.name if d else None for _, d in access._engines]
+    assert names == [None, "a-b"]
+
+
+def test_a_closure_elsewhere_or_unknown_or_with_a_mode_is_refused(data: Path) -> None:
+    client = TestClient(app)
+    for params in (
+        {"closed": "../secret"},
+        {"closed": "a-b", "time": "06:00"},
+        {"closed": "a-b", "without": "bus"},
+    ):
+        response = client.get("/api/access/origin", params={"station": 1, **params})
+        assert response.status_code == 422
+
+
+def test_serves_the_values_of_a_closure(data: Path) -> None:
+    folder = data / "web" / "access"
+    (folder / "cells_r7_closed_a-b.json").write_text('{"r60":[0]}')
+    (folder / "cells_r7_closed_A.json").write_text("{}")
+    client = TestClient(app)
+    assert client.get("/api/access/cells_r7_closed_a-b.json").json() == {"r60": [0]}
+    assert client.get("/api/access/cells_r7_closed_A.json").status_code == 404
