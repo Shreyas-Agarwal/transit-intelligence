@@ -337,3 +337,18 @@ trips from the timetable, and the latest departure on a 15 minute grid, from 19:
 reaches fewer than 10 places at its denominator. The bundle's `trips.parquet` carries `day_shift`
 (-1, 0, 1: which date a trip belongs to) for the last departures. `export_access` writes the grid's
 files for the page when this folder exists.
+
+## Frequency, modes and underserved places (`access_frequency`)
+
+`uv run python -m ingestion.transform.access_frequency [--version V]` reads the three timetable bundles
+(Tuesday 19/01/2027, Saturday 23/01/2027, Sunday 24/01/2027) and the weekday 12:00 reachability dataset, and
+writes `.../access/<version>/frequency/`: `hourly.parquet` (departures per station, day, hour and mode),
+`stations.parquet`, `municipalities.parquet` (departures per hour, the share by mode, bus-only and
+rail-on-some-days flags, R(30/60/90) of the best-reaching station, trips to the ten hubs, the five index
+components and the index), `cantons.parquet`, `hubs.json` and `summary.json`. A departure is a stop that is not a
+trip's last; the rate is the average of the hours 06 to 21. The ten hubs are the ten cities with the most
+weekday departures (a city is the first word of its places' names, counted once by its busiest place), since
+the timetable has no population; the engine's `access hubs` command finds each station's typical trip to
+them (weekday 12:00, six departures, up to four hours). The index is the mean of five percentile ranks with
+equal weights, not tuned. `export_access` adds `municipalities.json` and `frequency.json` to the web data.
+Run it after `access_dataset` and before `export_access`; with the engine built (`cargo build --release -p access`).

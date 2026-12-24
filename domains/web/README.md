@@ -38,6 +38,7 @@ The Access page reads `static/data/access/`, which `export_access` writes (see
 [the transform's README](../ingestion/transform/README.md#reachability-dataset-access_dataset-and-its-export)),
 through `/api/access`; picking a station asks the API's routing engine. The published site does not
 carry it yet: its link is hidden there, and it is not in the sitemap.
+`/access/municipalities` shows the municipality layer (`municipalities.json`, `frequency.json`) the same way.
 
 The Delays page also needs the delay experiments of the same snapshot to have been run before the
 export (see [the transform's README](../ingestion/transform/README.md#delay-cascades)). It simulates

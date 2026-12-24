@@ -488,3 +488,64 @@ fn the_places_within_an_hour_are_the_best_station_of_each_destination_place() {
         }
     }
 }
+
+#[test]
+fn the_typical_time_to_a_hub_is_the_median_of_the_earliest_arrivals_at_its_stations() {
+    use access::hubs::to_hubs;
+    for seed in 1..=100u64 {
+        let mut rng = Rng(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
+        let mut input = random_input(&mut rng);
+        let n = input.place_of.len();
+        input.place_of = (0..n as u32).map(|s| s / 2).collect();
+        input.place_dest = vec![true; n.div_ceil(2)];
+        let tt = Timetable::build(input.clone());
+        let change = rng.range(0, 240);
+        let params = Params {
+            max_rounds: 20,
+            horizon_s: 86_400,
+            change_s: change,
+            mode_mask: u32::MAX,
+        };
+        // Two hubs: the places of the first and the last stations.
+        let hubs: Vec<Vec<u32>> = [0u32, (n as u32 - 1) / 2]
+            .iter()
+            .map(|&p| {
+                (0..n as u32)
+                    .filter(|&s| input.place_of[s as usize] == p)
+                    .collect()
+            })
+            .collect();
+        let start = rng.range(6 * 3600, 9 * 3600);
+        let departures: Vec<i32> = (0..3).map(|i| start + i * 300).collect();
+        let mut scratch = Scratch::new(&tt, 20);
+        for origin in 0..n as u32 {
+            let got = to_hubs(&tt, &mut scratch, origin, &departures, params, &hubs, 2);
+            // The seconds of each departure, from the independent search
+            for (j, stations) in hubs.iter().enumerate() {
+                let mut seconds = Vec::new();
+                for &d in &departures {
+                    if stations.contains(&origin) {
+                        seconds.push(0);
+                        continue;
+                    }
+                    let arrivals = reference(&input, origin, d, change, d + 86_400, u32::MAX);
+                    if let Some(a) = stations
+                        .iter()
+                        .map(|&s| arrivals[s as usize])
+                        .filter(|&a| a != NEVER)
+                        .min()
+                    {
+                        seconds.push(a - d);
+                    }
+                }
+                seconds.sort_unstable();
+                let want = (seconds.len() >= 2).then(|| seconds[seconds.len() / 2]);
+                assert_eq!(
+                    got[j].map(|t| t.seconds),
+                    want,
+                    "seed {seed} origin {origin} hub {j}"
+                );
+            }
+        }
+    }
+}

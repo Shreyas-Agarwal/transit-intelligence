@@ -296,6 +296,9 @@
 			<PageIntro path="/access" />
 			<div class="body">
 				<section class="sect lead">
+					<a class="to-municipalities" href="/access/municipalities">
+						Frequency, modes and the lowest-served municipalities →
+					</a>
 					<div class="field-group">
 						<span class="caps">Colour each hexagon by</span>
 						<Segmented
@@ -693,6 +696,12 @@
 	}
 	.field-group {
 		margin-bottom: 12px;
+	}
+	.to-municipalities {
+		display: block;
+		margin-bottom: 12px;
+		font-size: 12px;
+		color: var(--ink2);
 	}
 	.error {
 		color: var(--ink);

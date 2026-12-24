@@ -20,6 +20,13 @@ With a temporal dataset (`access_temporal`) next to it, also:
 * `figures.json`: for each day and time, the network share (nationally and per canton), the Gini at
   each hexagon resolution and the Lorenz curves.
 
+With a frequency dataset (`access_frequency`) next to it, also:
+
+* `municipalities.json`: the municipality polygons with their service, modes, reach and index as
+  properties; `decile` marks the lowest tenth of R(60);
+* `frequency.json`: the summary (lowest frequency, bus-only, rail on some days only, the lowest
+  decile), the ten hubs and the cantons' table.
+
 Resolution 8 (59,000 cells) is for the Gini only and is not exported.
 """
 
@@ -34,6 +41,7 @@ from pathlib import Path
 
 import polars as pl
 
+from .access_geo import BOUNDARIES
 from .silver_paths import access_root
 
 FORMAT = 1
@@ -166,6 +174,55 @@ def _temporal(root: Path, tmp: Path, write: Callable[[str, object], None]) -> di
     }
 
 
+def _municipalities(frequency: Path, write: Callable[[str, object], None]) -> None:
+    """The polygons of every municipality with a station, carrying its figures as properties."""
+    rows = pl.read_parquet(frequency / "municipalities.parquet")
+    threshold = float(
+        json.loads((frequency / "summary.json").read_text())["bottom_decile"]["r60_threshold"]
+    )
+    rows = rows.with_columns((pl.col("r60") <= threshold).alias("decile"))
+    drop = {"best_station", "stations", "r60_median"}
+    figures = {
+        row["bfs"]: {
+            k: (round(v, 3) if isinstance(v, float) else v)
+            for k, v in row.items()
+            if k not in drop and k not in ("name", "canton")
+        }
+        for row in rows.iter_rows(named=True)
+    }
+    source = json.loads((BOUNDARIES / "municipalities-ch.geojson").read_text())
+
+    def ring(points: list[list[float]]) -> list[list[float]]:
+        return [[round(x, 4), round(y, 4)] for x, y in points]
+
+    features = []
+    for feature in source["features"]:
+        bfs = int(feature["properties"]["bfs"])
+        if bfs not in figures:
+            continue  # no station inside: nothing to say about it
+        geometry = feature["geometry"]
+        coordinates = (
+            [[ring(r) for r in poly] for poly in geometry["coordinates"]]
+            if geometry["type"] == "MultiPolygon"
+            else [ring(r) for r in geometry["coordinates"]]
+        )
+        features.append(
+            {
+                "type": "Feature",
+                "properties": {
+                    "name": feature["properties"]["name"],
+                    "canton": feature["properties"]["canton"],
+                    **figures[bfs],
+                },
+                "geometry": {"type": geometry["type"], "coordinates": coordinates},
+            }
+        )
+    write("municipalities.json", {"type": "FeatureCollection", "features": features})
+    summary = json.loads((frequency / "summary.json").read_text())
+    summary["cantons"] = pl.read_parquet(frequency / "cantons.parquet").to_dicts()
+    write("frequency.json", summary)
+
+
 def export_access(version: str, date: dt.date, label: str, out: Path) -> Path:
     """Writes `<out>/access/`, replacing what was there."""
     root = access_root() / version
@@ -188,6 +245,8 @@ def export_access(version: str, date: dt.date, label: str, out: Path) -> Path:
         )
     shutil.copy(dataset / "inequality.json", tmp / "inequality.json")
     shutil.copy(dataset / "network.json", tmp / "network.json")
+    if (root / "frequency" / "summary.json").exists():
+        _municipalities(root / "frequency", write)
     depart = int(diagnostics["depart_secs"])
     grid = _temporal(root, tmp, write) if (root / "temporal" / "summary.json").exists() else None
     write(

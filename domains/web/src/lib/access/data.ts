@@ -2,6 +2,7 @@
  * The Access page's data: the files `export_access` wrote, read through the API, and the one
  * live question, which places can be reached from a station.
  */
+import type { FeatureCollection, MultiPolygon, Polygon } from 'geojson';
 import { isPublished } from '../data/api';
 
 export type Tau = 30 | 60 | 90;
@@ -203,3 +204,89 @@ export const loadTemporalStations = () => file<TemporalStations>('temporal_stati
 
 export const loadOrigin = (station: number, day: Day, time: string) =>
 	fetchJson<Origin>(`/api/access/origin?station=${station}&day=${day}&time=${time}`);
+
+/** One municipality's figures, as `municipalities.json` carries them in its features. */
+export interface Municipality {
+	bfs: number;
+	name: string;
+	canton: string;
+	/** Departures on the weekday sample, all stations in the municipality. */
+	dep_weekday: number;
+	/** Departures per hour 06–22 at its busiest station, by day type. */
+	dph_weekday: number;
+	dph_saturday: number;
+	dph_sunday: number;
+	/** Places reached within 30, 60 and 90 minutes from its best-reaching station, 12:00. */
+	r30: number;
+	r60: number;
+	r90: number;
+	/** How many modes have a departure on the weekday. */
+	modes: number;
+	bus_only: boolean;
+	/** On how many of the three day types a train departs. */
+	rail_days: number;
+	rail_partial: boolean;
+	share_bus: number | null;
+	share_rail: number | null;
+	hours_weekday: number;
+	hubs_reached: number;
+	hub_changes: number | null;
+	hub_minutes: number | null;
+	border_km: number;
+	index: number;
+	decile: boolean;
+	[component: `c_${string}`]: number;
+}
+
+export type MunicipalityLayer = FeatureCollection<Polygon | MultiPolygon, Municipality>;
+
+export interface LowRow {
+	bfs: number;
+	name: string;
+	canton: string;
+	dph_weekday: number;
+	dep_weekday: number;
+	r60: number;
+	modes: number;
+	index: number;
+}
+
+export interface Contrast {
+	decile: number;
+	all: number;
+}
+
+export interface Frequency {
+	municipalities_with_a_station: number;
+	municipalities_with_weekday_service: number;
+	hubs: { place_idx: number; name: string; departures: number }[];
+	lowest_frequency: LowRow[];
+	bus_only: {
+		municipalities: number;
+		by_canton: { canton: string; bus_only: number; municipalities: number }[];
+	};
+	rail_on_some_days_only: {
+		municipalities: number;
+		list: { bfs: number; name: string; canton: string; rail_days: number }[];
+	};
+	bottom_decile: {
+		municipalities: number;
+		of: number;
+		r60_threshold: number;
+		bus_only_share: Contrast;
+		no_hub_within_4h_share: Contrast;
+		median_departures_per_hour: Contrast;
+		within_5_km_of_border_share: Contrast;
+		median_border_km: Contrast;
+		by_canton: { canton: string; len: number; all: number; share_of_canton: number }[];
+	};
+	lowest_index: LowRow[];
+	highest_index: LowRow[];
+	weights: { components: string[]; weight_each: number; note: string };
+}
+
+export const loadMunicipalities = () => {
+	if (isPublished()) return Promise.reject(new Error(UNAVAILABLE));
+	return file<MunicipalityLayer>('municipalities.json');
+};
+export const loadFrequency = () => file<Frequency>('frequency.json');

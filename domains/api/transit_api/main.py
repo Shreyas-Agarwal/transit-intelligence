@@ -382,6 +382,8 @@ ACCESS_FILES = frozenset(
         "figures.json",
         "temporal.json",
         "temporal_stations.json",
+        "municipalities.json",
+        "frequency.json",
     }
 )
 # One file of values for each hexagon resolution, day and time of the grid.
