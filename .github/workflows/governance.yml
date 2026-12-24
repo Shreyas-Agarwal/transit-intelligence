@@ -37,6 +37,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # On a PR the default is GitHub's temporary merge commit, whose
+          # message can never satisfy Conform. Check the PR's own commits.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       # Only the governance tools; skips python, rust and uv.
       - name: Install governance tools (mise.toml)
