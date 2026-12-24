@@ -11,6 +11,7 @@
 pub mod hexes;
 pub mod hubs;
 pub mod load;
+pub mod modes;
 pub mod profile;
 pub mod raptor;
 pub mod timetable;

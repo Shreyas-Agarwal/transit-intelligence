@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod hubs_run;
+mod modes_run;
 mod run;
 
 use std::path::PathBuf;
@@ -100,8 +101,29 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         threads: usize,
     },
+    /// Per origin, the modes its earliest journeys use and its time to the nearest rail station
+    /// (`journeys.parquet`); and the places where journeys switch mode (`switches.parquet`).
+    Modes {
+        timetable: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 43_200)]
+        depart: i32,
+        #[arg(long, default_value_t = 1800)]
+        window: i32,
+        #[arg(long, default_value_t = 300)]
+        step: i32,
+        /// Journeys of at most this many seconds are counted.
+        #[arg(long, default_value_t = 3600)]
+        limit: i32,
+        #[arg(long, default_value_t = 6)]
+        rounds: usize,
+        #[arg(long, default_value_t = 0)]
+        threads: usize,
+    },
     /// Keep the timetable in memory and answer origins read from standard input, one per line
-    /// (`station_idx`, optionally followed by a departure in seconds), with one JSON line each:
+    /// (`station_idx`, optionally followed by a departure in seconds and then by the modes that
+    /// may be ridden, as a bit mask over the timetable's modes), with one JSON line each:
     /// the destination places reached within the horizon and the seconds each took.
     Serve {
         timetable: PathBuf,
@@ -308,9 +330,16 @@ fn serve(timetable: &std::path::Path, depart: i32, horizon: i32, rounds: usize) 
             .next()
             .and_then(|w| w.parse::<i32>().ok())
             .unwrap_or(depart);
+        let ridden = Params {
+            mode_mask: words
+                .next()
+                .and_then(|w| w.parse::<u32>().ok())
+                .unwrap_or(u32::MAX),
+            ..params
+        };
         let answer = match origin {
             Some(o) if (o as usize) < tt.n_stations => {
-                query(&tt, &mut scratch, o, at, params);
+                query(&tt, &mut scratch, o, at, ridden);
                 let places = places_within(&tt, &scratch, o, at, horizon, &mut best);
                 serde_json::json!({ "station": o, "depart": at, "places": places })
             }
@@ -350,6 +379,25 @@ fn main() -> Result<()> {
             window,
             step,
             horizon,
+            rounds,
+            threads,
+        }),
+        Command::Modes {
+            timetable,
+            out,
+            depart,
+            window,
+            step,
+            limit,
+            rounds,
+            threads,
+        } => modes_run::run(&modes_run::Job {
+            timetable,
+            out,
+            depart,
+            window,
+            step,
+            limit,
             rounds,
             threads,
         }),
