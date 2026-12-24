@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod hexes;
+pub mod hubs;
 pub mod load;
 pub mod profile;
 pub mod raptor;

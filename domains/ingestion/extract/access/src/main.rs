@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod hubs_run;
 mod run;
 
 use std::path::PathBuf;
@@ -75,6 +76,29 @@ enum Command {
         /// `min_lat,max_lat,min_lon,max_lon`.
         #[arg(long, value_delimiter = ',', default_values_t = [45.7, 47.9, 5.9, 10.6])]
         bbox: Vec<f64>,
+    },
+    /// Every origin's typical trip (median seconds and changes over a departure window) to some
+    /// hub places, written to `hubs.parquet`.
+    Hubs {
+        timetable: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        /// `place_idx` of each hub, comma separated.
+        #[arg(long, value_delimiter = ',', required = true)]
+        hubs: Vec<u32>,
+        #[arg(long, default_value_t = 43_200)]
+        depart: i32,
+        #[arg(long, default_value_t = 1800)]
+        window: i32,
+        #[arg(long, default_value_t = 300)]
+        step: i32,
+        /// How long after leaving a hub may be reached, in seconds.
+        #[arg(long, default_value_t = 14_400)]
+        horizon: i32,
+        #[arg(long, default_value_t = 6)]
+        rounds: usize,
+        #[arg(long, default_value_t = 0)]
+        threads: usize,
     },
     /// Keep the timetable in memory and answer origins read from standard input, one per line
     /// (`station_idx`, optionally followed by a departure in seconds), with one JSON line each:
@@ -308,6 +332,27 @@ fn main() -> Result<()> {
             rounds,
             threads,
         } => spike(&timetable, origins, depart, horizon, rounds, threads),
+        Command::Hubs {
+            timetable,
+            out,
+            hubs,
+            depart,
+            window,
+            step,
+            horizon,
+            rounds,
+            threads,
+        } => hubs_run::run(&hubs_run::Job {
+            timetable,
+            out,
+            hubs,
+            depart,
+            window,
+            step,
+            horizon,
+            rounds,
+            threads,
+        }),
         Command::Serve {
             timetable,
             depart,
