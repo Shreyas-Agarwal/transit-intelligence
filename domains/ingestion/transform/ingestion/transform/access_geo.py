@@ -65,6 +65,71 @@ def cantons() -> list[Canton]:
     return out
 
 
+@dataclass(frozen=True)
+class Municipality:
+    bfs: int
+    name: str
+    canton: str
+    polygon: Polygon
+
+
+def municipalities(path: Path | None = None) -> list[Municipality]:
+    """Every current municipality of `municipalities-ch.geojson`, simplified to about 200 m."""
+    path = path or BOUNDARIES / "municipalities-ch.geojson"
+    out = []
+    for feature in json.loads(path.read_text())["features"]:
+        geometry = feature["geometry"]
+        polygons = (
+            geometry["coordinates"]
+            if geometry["type"] == "MultiPolygon"
+            else [geometry["coordinates"]]
+        )
+        properties = feature["properties"]
+        polygon = Polygon(
+            str(properties["bfs"]),
+            tuple(
+                tuple([(float(x), float(y)) for x, y in ring] for ring in rings)
+                for rings in polygons
+            ),
+        )
+        out.append(
+            Municipality(int(properties["bfs"]), properties["name"], properties["canton"], polygon)
+        )
+    return out
+
+
+def locate_municipality(
+    lat: pl.Series, lon: pl.Series, in_switzerland: pl.Series, path: Path | None = None
+) -> pl.Series:
+    """The BFS number of the municipality of each position, null outside Switzerland.
+
+    Municipalities are simplified to about 200 m, so a position in Switzerland can be in none (a
+    pier, or a position on a boundary); it is given the municipality with the nearest vertex."""
+    found: list[int | None] = [None] * len(lat)
+    places = municipalities(path)
+    for municipality in places:
+        for i in inside(lat, lon, municipality.polygon).arg_true().to_list():
+            if found[i] is None:
+                found[i] = municipality.bfs
+    missing = [i for i, bfs in enumerate(found) if bfs is None and in_switzerland[i]]
+    if missing:
+        vertices = pl.DataFrame(
+            [
+                (m.bfs, x, y)
+                for m in places
+                for polygon in m.polygon.polygons
+                for ring in polygon
+                for x, y in ring
+            ],
+            schema={"bfs": pl.Int32, "x": pl.Float64, "y": pl.Float64},
+            orient="row",
+        )
+        for i in missing:
+            distance = (vertices["x"] - lon[i]) ** 2 + (vertices["y"] - lat[i]) ** 2
+            found[i] = int(vertices["bfs"][distance.arg_min()])
+    return pl.Series("municipality", found, dtype=pl.Int32)
+
+
 def locate(lat: pl.Series, lon: pl.Series) -> tuple[pl.Series, pl.Series]:
     """`(canton, in_switzerland)` for each position.
 

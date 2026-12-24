@@ -1,8 +1,9 @@
 """Fetches municipality polygons from swisstopo's swissBOUNDARIES3D into `boundaries/`.
 
 `python tools/fetch_boundaries.py 261 351 ...` (BFS municipality numbers), `country` for
-the whole of Switzerland, or `cantons` for the 26 cantons (`canton-<abbreviation>.geojson`,
-simplified to about 200 m, with the canton number, abbreviation and name).
+the whole of Switzerland, `cantons` for the 26 cantons (`canton-<abbreviation>.geojson`,
+simplified to about 200 m, with the canton number, abbreviation and name), or `municipalities` for
+every current municipality in one file (`municipalities-ch.geojson`, about 200 m).
 
 One GeoJSON file per municipality, WGS84, named `municipality-<bfs>.geojson`, kept in version
 control so a run never needs the network. The country is `country-ch.geojson`, simplified to
@@ -15,7 +16,9 @@ from __future__ import annotations
 
 import json
 import sys
+import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 API = (
@@ -34,6 +37,8 @@ CANTON_API = (
 TOLERANCE = 0.005
 # About 200 m, for cantons: a position is tested against every vertex.
 CANTON_TOLERANCE = 0.002
+# The BFS numbers of Swiss municipalities run from 1 to just under 7000, with gaps.
+BFS_RANGE = range(1, 7000)
 OUT = Path(__file__).resolve().parents[1] / "domains" / "ingestion" / "transform" / "boundaries"
 
 
@@ -124,6 +129,53 @@ def fetch_canton(number: int) -> tuple[str, dict[str, object]]:
     }
 
 
+def fetch_municipality(bfs: int) -> dict[str, object] | None:
+    """The current municipality with this BFS number, simplified, or `None` if there is none."""
+    try:
+        with urllib.request.urlopen(API.format(bfs=bfs), timeout=120) as response:  # noqa: S310
+            feature = json.load(response)["feature"]
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+    properties = feature["properties"]
+    if not properties.get("is_current_jahr") or properties.get("objektart_lookup") != "gemeindegebiet":
+        return None
+    geometry = feature["geometry"]
+    polygons = (
+        geometry["coordinates"] if geometry["type"] == "MultiPolygon" else [geometry["coordinates"]]
+    )
+    simplified = []
+    for polygon in polygons:
+        rings = [simplify(ring, CANTON_TOLERANCE) for ring in polygon]
+        rings = [
+            [[round(x, 5), round(y, 5)] for x, y, *_ in ring] for ring in rings if len(ring) >= 4
+        ]
+        if rings:
+            simplified.append(rings)
+    return {
+        "type": "Feature",
+        "properties": {
+            "bfs": bfs,
+            "name": properties["gemname"],
+            "canton": properties["kanton"],
+            "area_ha": properties["gemflaeche"],
+            "year": properties["jahr"],
+        },
+        "geometry": {"type": "MultiPolygon", "coordinates": simplified},
+    }
+
+
+def fetch_municipalities() -> dict[str, object]:
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        found = [f for f in pool.map(fetch_municipality, BFS_RANGE) if f is not None]
+    return {
+        "type": "FeatureCollection",
+        "properties": {"source": "swisstopo swissBOUNDARIES3D", "tolerance_deg": CANTON_TOLERANCE},
+        "features": found,
+    }
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
@@ -136,6 +188,12 @@ def main(argv: list[str]) -> int:
                 path = OUT / f"canton-{ak}.geojson"
                 path.write_text(json.dumps(feature, separators=(",", ":"), ensure_ascii=False) + "\n")
                 print(f"{path.name}: {path.stat().st_size // 1024} kB")
+            continue
+        if arg == "municipalities":
+            collection = fetch_municipalities()
+            path = OUT / "municipalities-ch.geojson"
+            path.write_text(json.dumps(collection, separators=(",", ":"), ensure_ascii=False) + "\n")
+            print(f"{path.name}: {len(collection['features'])} municipalities, {path.stat().st_size // 1024} kB")  # type: ignore[arg-type]
             continue
         if arg == "country":
             path = OUT / "country-ch.geojson"
