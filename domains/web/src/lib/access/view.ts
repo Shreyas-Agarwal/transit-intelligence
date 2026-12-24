@@ -218,6 +218,23 @@ export function clock(seconds: number | null | undefined): string | null {
 
 export const DAY_LABELS = { weekday: 'Mon–Fri', saturday: 'Saturday', sunday: 'Sunday' } as const;
 
+/** A removed mode as it reads after "without". */
+export const REMOVAL_LABELS = {
+	bus: 'buses',
+	rail: 'trains',
+	tram: 'trams',
+	ferry: 'ferries',
+	cable: 'cable cars and funiculars'
+} as const;
+
+/** The modes most journeys ride, the most used first: "bus 95%, rail 62%, tram 17%". */
+export const usesText = (uses: Record<string, number>, top = 3) =>
+	Object.entries(uses)
+		.sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+		.slice(0, top)
+		.map(([mode, share]) => `${mode} ${percent(share)}`)
+		.join(', ');
+
 /** What the municipality map can be coloured by, and how a municipality's value is read. */
 export const MUNICIPALITY_MEASURES = {
 	r60: { label: 'Places reached in 60 min', unit: 'places', of: (m: Municipality) => m.r60 },

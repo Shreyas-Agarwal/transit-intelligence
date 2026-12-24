@@ -20,8 +20,12 @@ FAKE_ENGINE = """#!{python}
 import json, sys
 print(json.dumps({{"ready": True, "stations": 3}}), flush=True)
 for line in sys.stdin:
-    station = int(line.split()[0])
-    if station >= 3:
+    words = line.split()
+    station = int(words[0])
+    if len(words) == 3:  # a mode mask: only place 0 is left
+        print(json.dumps({{"station": station, "depart": 43200,
+                           "places": [[0, int(words[2])]]}}), flush=True)
+    elif station >= 3:
         print(json.dumps({{"error": "unknown station"}}), flush=True)
     else:
         print(json.dumps({{"station": station, "depart": 43200,
@@ -63,6 +67,7 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
                     "days": {"weekday": "2027-01-19", "sunday": "2027-01-24"},
                     "times": ["06:00", "12:00"],
                 },
+                "without": {"bus": 600},
             }
         )
     )
@@ -73,6 +78,8 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         "temporal_stations.json",
         "municipalities.json",
         "frequency.json",
+        "modes.json",
+        "modes_stations.json",
     ):
         (web / "access" / name).write_text("{}")
     access._places.cache_clear()
@@ -96,6 +103,8 @@ def test_serves_the_temporal_files(data: Path) -> None:
         "temporal_stations.json",
         "municipalities.json",
         "frequency.json",
+        "modes.json",
+        "modes_stations.json",
     ):
         assert client.get(f"/api/access/{name}").status_code == 200
 
@@ -177,3 +186,32 @@ def test_a_day_or_time_outside_the_grid_is_refused(data: Path) -> None:
     assert (
         client.get("/api/access/origin", params={"station": 1, "time": "03:30"}).status_code == 422
     )
+
+
+def test_a_mode_can_be_removed_at_the_baseline(data: Path) -> None:
+    client = TestClient(app)
+    body = client.get("/api/access/origin", params={"station": 1, "without": "bus"}).json()
+    # The stand-in answers with the mask it was given: 600 seconds, 10 minutes.
+    assert body["without"] == "bus"
+    assert [(p["name"], p["minutes"]) for p in body["places"]] == [("Bern", 10.0)]
+    assert client.get("/api/access/origin", params={"station": 1}).json()["without"] is None
+
+
+def test_a_mode_removed_elsewhere_or_unknown_is_refused(data: Path) -> None:
+    client = TestClient(app)
+    for params in (
+        {"without": "plane"},
+        {"without": "bus", "time": "06:00"},
+        {"without": "bus", "day": "sunday"},
+    ):
+        response = client.get("/api/access/origin", params={"station": 1, **params})
+        assert response.status_code == 422
+
+
+def test_serves_the_values_without_a_mode(data: Path) -> None:
+    folder = data / "web" / "access"
+    (folder / "cells_r7_no_bus.json").write_text('{"r60":[0]}')
+    (folder / "cells_r7_no_plane.json").write_text("{}")
+    client = TestClient(app)
+    assert client.get("/api/access/cells_r7_no_bus.json").json() == {"r60": [0]}
+    assert client.get("/api/access/cells_r7_no_plane.json").status_code == 404

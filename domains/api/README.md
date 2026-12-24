@@ -40,11 +40,13 @@ uv run python -m ingestion.transform --version <snapshot>
   its times at each station.
 - `GET /api/access/<file>`: one of the files `export_access` wrote (`index.json`, `stations.json`,
   `hexagons_r6.json`, `hexagons_r7.json`, `inequality.json`, `network.json`, `figures.json`,
-  `temporal.json`, `temporal_stations.json`, `municipalities.json`, `frequency.json`, and `cells_r<6|7>_<day>_<HHMM>.json`, the values of every
-  hexagon for one day and time of the grid); nothing else is served. Read from `<web data>/access`.
-- `GET /api/access/origin?station=<idx>[&day=weekday|saturday|sunday][&time=HH:MM]`: the places reached
+  `temporal.json`, `temporal_stations.json`, `municipalities.json`, `frequency.json`, `modes.json`,
+  `modes_stations.json`, and `cells_r<6|7>_<day>_<HHMM>.json` and `cells_r<6|7>_no_<mode>.json`, the values of every
+  hexagon for one day and time of the grid, or at the baseline without one mode); nothing else is served. Read from `<web data>/access`.
+- `GET /api/access/origin?station=<idx>[&day=weekday|saturday|sunday][&time=HH:MM][&without=bus|rail|tram|ferry|cable]`: the places reached
   from one station within 90 minutes, with the minutes each took, for one departure of the grid (the
-  baseline when none is named; another day or time is 422). Each day has its own engine process. It asks `access serve`, the Rust routing
+  baseline when none is named; another day or time is 422). `without` takes a mode out, at the baseline
+  day and time only (elsewhere it is 422). Each day has its own engine process. It asks `access serve`, the Rust routing
   engine, which the API starts on the first question and keeps; a station takes a few milliseconds
   once it is running (about 0.3 s for the first, which loads the timetable). The engine is found at
   `domains/ingestion/extract/target/release/access`, or `ACCESS_BIN`; without it the answer is 503.
