@@ -15,6 +15,8 @@ pub struct Input {
     pub trips: Vec<TripIn>,
     /// `(from, to, seconds)`: walking between stations.
     pub transfers: Vec<(u32, u32, i32)>,
+    /// Stations where a journey may start or end but not change; empty means none.
+    pub no_change: Vec<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -36,6 +38,8 @@ pub struct Route {
     /// Trip-major: trip `t` at position `p` is `t * stops.len() + p`.
     pub arr: Vec<i32>,
     pub dep: Vec<i32>,
+    /// The position of each trip in [`Input::trips`].
+    pub ids: Vec<u32>,
 }
 
 impl Route {
@@ -67,6 +71,8 @@ pub struct Timetable {
     pub foot_off: Vec<u32>,
     pub foot: Vec<(u32, i32)>,
     pub n_trips: usize,
+    /// Per station: no change of vehicle here, by any means (see [`Input::no_change`]).
+    pub no_change: Vec<bool>,
 }
 
 /// `later` overtakes nothing in `earlier`: at every stop it arrives and leaves no sooner.
@@ -123,6 +129,7 @@ impl Timetable {
                     n_trips: trip_ids.len(),
                     arr: Vec::with_capacity(trip_ids.len() * first.stops.len()),
                     dep: Vec::with_capacity(trip_ids.len() * first.stops.len()),
+                    ids: trip_ids.iter().map(|&i| i as u32).collect(),
                 };
                 for i in trip_ids {
                     route.arr.extend_from_slice(&input.trips[i].arr);
@@ -160,6 +167,8 @@ impl Timetable {
             input.place_dest
         };
         let n_trips = routes.iter().map(|r| r.n_trips).sum();
+        let mut no_change = input.no_change;
+        no_change.resize(n_stations, false);
         Self {
             n_stations,
             n_places,
@@ -174,6 +183,7 @@ impl Timetable {
             foot_off,
             foot,
             n_trips,
+            no_change,
         }
     }
 

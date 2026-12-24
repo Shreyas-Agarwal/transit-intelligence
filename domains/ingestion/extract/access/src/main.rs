@@ -3,6 +3,8 @@
 
 #![forbid(unsafe_code)]
 
+mod alternatives_run;
+mod compare_run;
 mod hubs_run;
 mod modes_run;
 mod run;
@@ -14,7 +16,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use access::raptor::{Via, journey, places_within, query, reach_by_place};
-use access::{Params, Scratch, Timetable, load};
+use access::{Params, Scratch, Timetable, disruption, load};
 
 #[derive(Parser)]
 #[command(about = "Reachability by earliest-arrival routing")]
@@ -65,6 +67,48 @@ enum Command {
         /// Modes that may be ridden, as a bit mask over `meta.json` modes (default: all).
         #[arg(long, default_value_t = u32::MAX)]
         modes: u32,
+        /// What is taken out of the timetable (`disruption.json`).
+        #[arg(long)]
+        disruption: Option<PathBuf>,
+    },
+    /// What disruptions do to the journeys of the window. Into the folder of each: per origin, R
+    /// with and without it, the journeys lost and diverted (`origins.parquet`); the extra time
+    /// (`extra.parquet`); and the links and changes of the diverted journeys (`links.parquet`,
+    /// `changes.parquet`).
+    Compare {
+        timetable: PathBuf,
+        /// Folders that each hold a `disruption.json`. Each takes some 60 MB.
+        disruptions: Vec<PathBuf>,
+        /// Also write how often the undisturbed journeys change at each station, to this file.
+        #[arg(long)]
+        changes: Option<PathBuf>,
+        #[arg(long, default_value_t = 43_200)]
+        depart: i32,
+        #[arg(long, default_value_t = 1800)]
+        window: i32,
+        #[arg(long, default_value_t = 300)]
+        step: i32,
+        #[arg(long, default_value_t = 6)]
+        rounds: usize,
+        #[arg(long, default_value_t = 0)]
+        threads: usize,
+    },
+    /// Per origin, R(60) when the link most trips use at that station is closed
+    /// (`alternatives.parquet`).
+    Alternatives {
+        timetable: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 43_200)]
+        depart: i32,
+        #[arg(long, default_value_t = 1800)]
+        window: i32,
+        #[arg(long, default_value_t = 300)]
+        step: i32,
+        #[arg(long, default_value_t = 6)]
+        rounds: usize,
+        #[arg(long, default_value_t = 0)]
+        threads: usize,
     },
     /// H3 cells: the cell of each station, and the cells that cover a box, with their outlines.
     Hexes {
@@ -133,6 +177,9 @@ enum Command {
         horizon: i32,
         #[arg(long, default_value_t = 6)]
         rounds: usize,
+        /// What is taken out of the timetable (`disruption.json`).
+        #[arg(long)]
+        disruption: Option<PathBuf>,
     },
     /// Print the earliest journey between two stations as one JSON object per leg.
     Journey {
@@ -149,6 +196,9 @@ enum Command {
         rounds: usize,
         #[arg(long, default_value_t = 20_000)]
         horizon: i32,
+        /// What is taken out of the timetable (`disruption.json`).
+        #[arg(long)]
+        disruption: Option<PathBuf>,
     },
 }
 
@@ -268,9 +318,10 @@ fn journey_command(
     depart: i32,
     rounds: usize,
     horizon: i32,
+    taken_out: Option<&std::path::Path>,
 ) -> Result<()> {
     let (input, _) = load::load(timetable)?;
-    let tt = Timetable::build(input);
+    let tt = Timetable::build(disruption::disrupted(input, taken_out)?);
     let mut scratch = Scratch::new(&tt, rounds);
     let params = Params {
         max_rounds: rounds,
@@ -303,10 +354,16 @@ fn journey_command(
     Ok(())
 }
 
-fn serve(timetable: &std::path::Path, depart: i32, horizon: i32, rounds: usize) -> Result<()> {
+fn serve(
+    timetable: &std::path::Path,
+    depart: i32,
+    horizon: i32,
+    rounds: usize,
+    taken_out: Option<&std::path::Path>,
+) -> Result<()> {
     use std::io::{BufRead, Write};
     let (input, _) = load::load(timetable)?;
-    let tt = Timetable::build(input);
+    let tt = Timetable::build(disruption::disrupted(input, taken_out)?);
     let mut scratch = Scratch::new(&tt, rounds);
     let params = Params {
         max_rounds: rounds,
@@ -406,7 +463,44 @@ fn main() -> Result<()> {
             depart,
             horizon,
             rounds,
-        } => serve(&timetable, depart, horizon, rounds),
+            disruption,
+        } => serve(&timetable, depart, horizon, rounds, disruption.as_deref()),
+        Command::Compare {
+            timetable,
+            disruptions,
+            changes,
+            depart,
+            window,
+            step,
+            rounds,
+            threads,
+        } => compare_run::run(&compare_run::Job {
+            timetable,
+            disruptions,
+            changes,
+            depart,
+            window,
+            step,
+            rounds,
+            threads,
+        }),
+        Command::Alternatives {
+            timetable,
+            out,
+            depart,
+            window,
+            step,
+            rounds,
+            threads,
+        } => alternatives_run::run(&alternatives_run::Job {
+            timetable,
+            out,
+            depart,
+            window,
+            step,
+            rounds,
+            threads,
+        }),
         Command::Run {
             timetable,
             out,
@@ -417,6 +511,7 @@ fn main() -> Result<()> {
             rounds,
             threads,
             modes,
+            disruption,
         } => run::run(&run::Job {
             timetable,
             out,
@@ -427,6 +522,7 @@ fn main() -> Result<()> {
             rounds,
             threads,
             modes,
+            disruption,
         }),
         Command::Hexes {
             stations,
@@ -451,6 +547,15 @@ fn main() -> Result<()> {
             depart,
             rounds,
             horizon,
-        } => journey_command(&timetable, from, to, depart, rounds, horizon),
+            disruption,
+        } => journey_command(
+            &timetable,
+            from,
+            to,
+            depart,
+            rounds,
+            horizon,
+            disruption.as_deref(),
+        ),
     }
 }

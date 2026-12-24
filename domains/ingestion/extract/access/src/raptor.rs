@@ -115,6 +115,8 @@ pub struct Scratch {
     touched: Vec<u32>,
     is_touched: Vec<bool>,
     change_s: i32,
+    /// Routes that may not be ridden, by [`Scratch::close`]; kept from query to query.
+    closed: Vec<bool>,
 }
 
 impl Scratch {
@@ -142,7 +144,40 @@ impl Scratch {
             touched: Vec::new(),
             is_touched: vec![false; n],
             change_s: 0,
+            closed: vec![false; tt.routes.len()],
         }
+    }
+
+    /// Closes routes to the queries that follow, or opens them again.
+    pub fn close(&mut self, routes: &[u32], closed: bool) {
+        for &r in routes {
+            self.closed[r as usize] = closed;
+        }
+    }
+
+    /// Makes room for the routes of another timetable of the same stations.
+    pub fn fit(&mut self, tt: &Timetable) {
+        assert_eq!(self.n, tt.n_stations, "scratch built for other stations");
+        if self.closed.len() < tt.routes.len() {
+            self.closed.resize(tt.routes.len(), false);
+            self.route_pos.resize(tt.routes.len(), u32::MAX);
+        }
+    }
+
+    /// Whether the last query, on `tt`, left any label that a disruption may have changed: one set
+    /// by a cancelled trip, or one at a station where no change is possible. If not, the same query
+    /// on the disrupted timetable has the same answer.
+    #[must_use]
+    pub fn touches(&self, tt: &Timetable, cancelled: &[bool], no_change: &[bool]) -> bool {
+        self.touched.iter().any(|&s| {
+            no_change[s as usize]
+                || (1..=self.rounds).any(|k| match self.via_veh[k * self.n + s as usize] {
+                    Via::Ride { route, trip, .. } => {
+                        cancelled[tt.routes[route as usize].ids[trip as usize] as usize]
+                    }
+                    _ => false,
+                })
+        })
     }
 
     fn reset(&mut self) {
@@ -207,6 +242,11 @@ impl Scratch {
     /// Walks on from the stations in `work`, which hold fresh labels.
     fn walk(&mut self, tt: &Timetable, mut work: Vec<u32>, round: usize, limit: i32) {
         while let Some(s) = work.pop() {
+            // After a ride, walking on is part of a change. (A label from round 0, at the start of
+            // the journey, was walked on from in round 0.)
+            if round > 0 && tt.no_change[s as usize] {
+                continue;
+            }
             let (x, kind) = if self.foot[s as usize] <= self.veh[s as usize] {
                 (self.foot[s as usize], Kind::Foot)
             } else {
@@ -268,7 +308,9 @@ pub fn query(tt: &Timetable, scratch: &mut Scratch, origin: u32, depart: i32, pa
         for mi in 0..scratch.marked.len() {
             let s = scratch.marked[mi];
             for &(r, p) in tt.routes_at(s as usize) {
-                if (params.mode_mask >> u32::from(tt.routes[r as usize].mode)) & 1 == 0 {
+                if (params.mode_mask >> u32::from(tt.routes[r as usize].mode)) & 1 == 0
+                    || scratch.closed[r as usize]
+                {
                     continue;
                 }
                 let slot = &mut scratch.route_pos[r as usize];
@@ -333,6 +375,10 @@ fn ride(tt: &Timetable, scratch: &mut Scratch, r: usize, start: usize, round: us
                 scratch.touch(s);
                 scratch.mark(s as u32);
             }
+        }
+        // Only the first vehicle may be boarded where no change is possible.
+        if round > 1 && tt.no_change[s] {
+            continue;
         }
         let ready = scratch.prev_veh[s]
             .saturating_add(change)

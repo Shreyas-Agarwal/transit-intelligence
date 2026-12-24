@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use access::{Params, Scratch, Timetable, Work, load, profile};
+use access::{Params, Scratch, Timetable, Work, disruption, load, profile};
 use anyhow::Result;
 use arrow_array::{ArrayRef, Int32Array, RecordBatch, UInt32Array};
 use arrow_schema::{DataType, Field, Schema};
@@ -24,6 +24,7 @@ pub struct Job {
     pub rounds: usize,
     pub threads: usize,
     pub modes: u32,
+    pub disruption: Option<PathBuf>,
 }
 
 struct Row {
@@ -57,7 +58,7 @@ fn peak_memory_kb() -> u64 {
 pub fn run(job: &Job) -> Result<()> {
     let started = Instant::now();
     let (input, meta) = load::load(&job.timetable)?;
-    let tt = Timetable::build(input);
+    let tt = Timetable::build(disruption::disrupted(input, job.disruption.as_deref())?);
     let threads = if job.threads == 0 {
         std::thread::available_parallelism().map_or(1, usize::from)
     } else {

@@ -8,6 +8,9 @@
 //! 2^32 stations and routes, times within a few days), so the integer casts are deliberate.
 #![forbid(unsafe_code)]
 
+pub mod alternatives;
+pub mod compare;
+pub mod disruption;
 pub mod hexes;
 pub mod hubs;
 pub mod load;
