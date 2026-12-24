@@ -16,7 +16,8 @@ import {
 	percent,
 	pickRadius,
 	signed,
-	timeClass
+	timeClass,
+	usesText
 } from './view';
 
 describe('bins', () => {
@@ -157,4 +158,13 @@ it('writes a clock time, with the next day marked', () => {
 	expect(clock(23 * 3600 + 41 * 60)).toBe('23:41');
 	expect(clock(25 * 3600 + 5 * 60)).toBe('01:05 (+1)');
 	expect(clock(null)).toBeNull();
+});
+
+describe('modes', () => {
+	it('names the most used modes, most used first', () => {
+		expect(usesText({ ferry: 0.001, rail: 0.62, bus: 0.95, tram: 0.167 })).toBe(
+			'bus 95%, rail 62%, tram 17%'
+		);
+		expect(usesText({ rail: 0.5, bus: 0.5 }, 1)).toBe('bus 50%');
+	});
 });

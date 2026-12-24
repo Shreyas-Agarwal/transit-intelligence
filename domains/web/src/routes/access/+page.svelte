@@ -7,13 +7,17 @@
 		loadAccess,
 		loadCells,
 		loadHexagons,
+		loadModeStations,
 		loadOrigin,
 		loadTemporalStations,
+		REMOVALS,
 		TAUS,
 		type Access,
 		type Day,
 		type Hexagons,
+		type ModeStations,
 		type Origin,
+		type Removal,
 		type Tau,
 		type TemporalStations,
 		type Values
@@ -33,7 +37,9 @@
 		percent,
 		pickRadius,
 		ramp,
-		signed
+		REMOVAL_LABELS,
+		signed,
+		usesText
 	} from '#lib/access/view.ts';
 	import Header from '#lib/components/Header.svelte';
 	import PageIntro from '#lib/components/PageIntro.svelte';
@@ -55,6 +61,14 @@
 		{ value: 'change', label: 'Change from' }
 	] as const;
 	const DAY_OPTIONS = DAYS.map((d) => ({ value: d, label: DAY_LABELS[d] }));
+	const REMOVAL_OPTIONS: { value: Removal | 'none'; label: string }[] = [
+		{ value: 'none', label: 'None' },
+		{ value: 'bus', label: 'Bus' },
+		{ value: 'rail', label: 'Rail' },
+		{ value: 'tram', label: 'Tram' },
+		{ value: 'ferry', label: 'Ferry' },
+		{ value: 'cable', label: 'Cable' }
+	];
 	const GINIS = [6, 7, 8] as const;
 	const MATCHES = 8;
 
@@ -68,11 +82,14 @@
 	let mode = $state<'values' | 'change'>('values');
 	let fromDay = $state<Day>('weekday');
 	let fromTime = $state('06:00');
+	/** A mode taken out of the network, which is computed for the baseline day and time only. */
+	let without = $state<Removal | null>(null);
 	let data: Access | undefined = $state.raw();
 	let hexagons: Hexagons | undefined = $state.raw();
-	/** The values of the cells loaded so far, by resolution, day and time. */
+	/** The values loaded so far, by resolution and cell (a day and time, or a removed mode). */
 	let cells = $state.raw<Record<string, Values>>({});
 	let temporalStations: TemporalStations | undefined = $state.raw();
+	let modeStations: ModeStations | undefined = $state.raw();
 	let map: AccessMap | undefined;
 	let error = $state('');
 	let hover = $state<number | null>(null);
@@ -89,32 +106,46 @@
 	const timeOptions = $derived((grid?.times ?? [time]).map((t) => ({ value: t, label: t })));
 	const baseDay: Day = 'weekday';
 	const baseTime = $derived(data?.index.time ?? '12:00');
-	const key = (resolution: number, d: Day, t: string) => `${resolution}_${cellKey(d, t)}`;
-	const change = $derived(mode === 'change' && grid !== null);
+	const change = $derived(mode === 'change' && (grid !== null || without !== null));
+	const nowCell = $derived(without ? `no_${without}` : cellKey(day, time));
+	/** What a change is measured from: another day and time, or the whole network. */
+	const thenCell = $derived(without ? cellKey(baseDay, baseTime) : cellKey(fromDay, fromTime));
+	const removalOf = (cell: string) =>
+		cell.startsWith('no_') ? data?.modes?.without[cell.slice(3) as Removal] : undefined;
+
+	function takeOut(value: Removal | 'none') {
+		without = value === 'none' ? null : value;
+		if (!without) return;
+		day = baseDay;
+		time = baseTime;
+	}
 
 	// Values of the chosen cell, and of the one it is compared with.
-	function need(resolution: number, d: Day, t: string) {
-		const id = key(resolution, d, t);
+	function need(resolution: number, cell: string) {
+		const id = `${resolution}_${cell}`;
 		if (!data || id in cells) return;
-		loadCells(resolution, d, t)
+		// Without a grid the baseline is in the hexagon file itself.
+		if (!grid && !cell.startsWith('no_')) return;
+		loadCells(resolution, cell)
 			.then((values) => {
 				cells = { ...cells, [id]: values };
 			})
 			.catch(fail);
 	}
 	$effect(() => {
-		if (!hexagons || !grid) return;
-		need(size, day, time);
-		if (change) need(size, fromDay, fromTime);
+		if (!hexagons) return;
+		need(size, nowCell);
+		if (change) need(size, thenCell);
 	});
 	const measureKey = $derived(`${measure}${tau}` as keyof Values);
-	const valuesOf = (d: Day, t: string): number[] | undefined => {
+	const valuesOf = (cell: string): Values | undefined => {
 		if (!hexagons) return undefined;
-		if (!grid) return hexagons[measureKey];
-		return cells[key(size, d, t)]?.[measureKey];
+		if (!grid && !cell.startsWith('no_')) return hexagons;
+		return cells[`${size}_${cell}`];
 	};
-	const current = $derived(valuesOf(day, time));
-	const before = $derived(change ? valuesOf(fromDay, fromTime) : undefined);
+	const shown = $derived(valuesOf(nowCell));
+	const current = $derived(shown?.[measureKey]);
+	const before = $derived(change ? valuesOf(thenCell)?.[measureKey] : undefined);
 	/** Only cells with a station are measured. */
 	const measured = (i: number) => hexagons!.stations[i]! > 0;
 
@@ -125,7 +156,11 @@
 	const changeEdges = $derived(
 		changes && hexagons ? diffEdges(changes.filter((_, i) => measured(i))) : []
 	);
-	const labels = $derived(change ? diffLabels(changeEdges) : binLabels(edges));
+	const labels = $derived.by(() => {
+		if (!change) return binLabels(edges);
+		// Taking a mode out never adds a place, so its legend has no gains.
+		return diffLabels(changeEdges).slice(0, without ? 4 : undefined);
+	});
 	const colours = $derived(change ? diverging(dark) : ramp(dark));
 	const bins = $derived.by(() => {
 		if (!hexagons || !current) return [];
@@ -141,9 +176,9 @@
 		map.setHexagons(hexagons, bins, () => (loss ? diverging() : ramp()));
 	});
 
-	const figuresOf = (d: Day, t: string) => data?.figures[cellKey(d, t)];
-	const figures = $derived(figuresOf(day, time));
-	const figuresBefore = $derived(change ? figuresOf(fromDay, fromTime) : undefined);
+	const figuresOf = (cell: string) => removalOf(cell)?.figures ?? data?.figures[cell];
+	const figures = $derived(figuresOf(nowCell));
+	const figuresBefore = $derived(change ? figuresOf(thenCell) : undefined);
 	const tauAt = $derived(TAUS.indexOf(tau));
 	const share = $derived(figures?.share.CH?.[tauAt] ?? data?.network.national[`share_${tau}`] ?? 0);
 	const shareBefore = $derived(figuresBefore?.share.CH?.[tauAt]);
@@ -159,15 +194,16 @@
 		GINIS.map((g) => (figures?.gini[String(g)]?.[tauAt] ?? 0).toFixed(2)).join(', ')
 	);
 
-	const rowsOf = (d: Day, t: string) =>
+	const rowsOf = (cell: string) =>
 		new Map(
-			(data?.temporal?.cantons ?? [])
-				.filter((r) => r.day === d && r.time === t)
-				.map((r) => [r.canton, r])
+			(
+				removalOf(cell)?.cantons ??
+				(data?.temporal?.cantons ?? []).filter((r) => cellKey(r.day, r.time) === cell)
+			).map((r) => [r.canton, r])
 		);
 	const cantons = $derived.by(() => {
-		const now = rowsOf(day, time);
-		const was = change ? rowsOf(fromDay, fromTime) : new Map();
+		const now = rowsOf(nowCell);
+		const was = change ? rowsOf(thenCell) : new Map();
 		return [...now.values()]
 			.filter((r) => r.canton !== 'CH')
 			.sort((a, b) => a.median_r60 - b.median_r60 || a.canton.localeCompare(b.canton))
@@ -209,19 +245,29 @@
 		}));
 	});
 
+	const withoutEach = $derived.by(() => {
+		if (picked === null || !data || !modeStations) return null;
+		const row = modeStations.idx.indexOf(data.stations.idx[picked]!);
+		if (row < 0) return null;
+		return (['all', ...REMOVALS] as const).map((m) => modeStations![m][row]!);
+	});
+
+	let asked = 0;
 	async function ask(i: number) {
 		if (!data) return;
+		const turn = ++asked;
 		const [lon, lat] = [data.stations.lon[i]!, data.stations.lat[i]!];
 		asking = true;
 		try {
-			const found = await loadOrigin(data.stations.idx[i]!, day, time);
-			if (picked !== i) return;
+			const found = await loadOrigin(data.stations.idx[i]!, day, time, without);
+			// A later question, or none, has taken its place.
+			if (picked !== i || turn !== asked) return;
 			origin = found;
 			map?.setOrigin({ lon, lat }, found.places);
 		} catch (e) {
 			fail(e);
 		} finally {
-			asking = false;
+			if (turn === asked) asking = false;
 		}
 	}
 	function choose(i: number) {
@@ -233,11 +279,14 @@
 			zoom: Math.max(map.map.getZoom(), 7.2)
 		});
 		if (grid && !temporalStations) loadTemporalStations().then((t) => (temporalStations = t), fail);
+		if (data.index.without && !modeStations)
+			loadModeStations().then((m) => (modeStations = m), fail);
 	}
-	// The search follows the day and time chosen.
+	// The search follows the day and time chosen, and the mode taken out.
 	$effect(() => {
 		void day;
 		void time;
+		void without;
 		if (picked !== null) void ask(picked);
 	});
 	function clear() {
@@ -317,7 +366,36 @@
 							onChange={(v) => (tau = v)}
 						/>
 					</div>
-					{#if grid}
+					{#if data?.index.without}
+						<div class="field-group">
+							<span class="caps">Take out a mode</span>
+							<Segmented
+								label="Take out a mode"
+								options={REMOVAL_OPTIONS}
+								value={without ?? 'none'}
+								onChange={takeOut}
+							/>
+						</div>
+					{/if}
+					{#if without}
+						<div class="field-group">
+							<span class="caps">Show</span>
+							<Segmented
+								label="Show"
+								options={[
+									{ value: 'values', label: 'What is left' },
+									{ value: 'change', label: 'What is lost' }
+								]}
+								value={mode}
+								onChange={(v) => (mode = v)}
+							/>
+						</div>
+						<p class="hint apart">
+							A thought experiment, {DAY_LABELS[baseDay]} from {baseTime} only: all {REMOVAL_LABELS[
+								without
+							]} are gone and nothing replaces them.
+						</p>
+					{:else if grid}
 						<div class="field-group">
 							<span class="caps">Day</span>
 							<Segmented
@@ -370,7 +448,11 @@
 						/>
 					</div>
 					<p class="hint">
-						{#if change}
+						{#if change && without}
+							{measure === 'r' ? 'Places reached' : 'Places that reach it'} within {tau} minutes without
+							{REMOVAL_LABELS[without]}, less the same with every mode (median of the stations in a
+							hexagon).
+						{:else if change}
 							{measure === 'r' ? 'Places reached' : 'Places that reach it'} within {tau} minutes on
 							{DAY_LABELS[day]} from {time}, less the same on {DAY_LABELS[fromDay]} from {fromTime}
 							(median of the stations in a hexagon).
@@ -483,6 +565,24 @@
 									departures.
 								</p>
 							{/if}
+							{#if withoutEach}
+								<table class="cantons profile">
+									<caption class="caps">Places reached in 60 min without a mode</caption>
+									<thead>
+										<tr>
+											<th scope="col">All</th>
+											{#each REMOVALS as m (m)}<th scope="col">No {m}</th>{/each}
+										</tr>
+									</thead>
+									<tbody>
+										<tr>
+											{#each withoutEach as v, i (i)}
+												<td class:quiet={v < floor}>{count(v)}</td>
+											{/each}
+										</tr>
+									</tbody>
+								</table>
+							{/if}
 							{#if profile && grid}
 								<table class="cantons profile">
 									<caption class="caps">Places reached in 60 min, by departure</caption>
@@ -526,6 +626,56 @@
 								</p>
 							{/if}
 							<button type="button" class="quiet" onclick={clear}>Clear</button>
+						</section>
+					{/if}
+
+					{#if data.modes}
+						{@const modes = data.modes.summary}
+						<section class="sect">
+							<span class="caps">What the reach rests on, 60 min</span>
+							<table class="cantons">
+								<thead>
+									<tr>
+										<th scope="col">Without</th>
+										<th scope="col">Pairs lost</th>
+										<th scope="col">Among places still served</th>
+										<th scope="col">Stations cut off</th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each REMOVALS as m (m)}
+										<tr>
+											<th scope="row">{REMOVAL_LABELS[m]}</th>
+											<td>{percent(modes.without[m].pairs_lost)}</td>
+											<td>{percent(modes.without[m].pairs_lost_to_kept)}</td>
+											<td>{count(modes.without[m].stations_cut_off)}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+							<p class="hint">
+								Most places are bus stops, which go when the buses go; the third column leaves out
+								the places that lose their only service. A station is cut off if it reaches nothing;
+								no walk to a stop nearby is assumed unless the timetable names it.
+							</p>
+							<p class="hint apart">
+								Of the quickest journeys, by mode ridden: {usesText(modes.uses)}.
+								{percent(modes.multimodal)} ride more than one mode, and {percent(
+									modes.bus_then_rail
+								)} of those with a train start on a bus.
+							</p>
+							<span class="caps">Where journeys change mode most</span>
+							<ol class="rows">
+								{#each modes.interchanges.slice(0, 5) as row, i (row.place_name)}
+									<li class="row">
+										<span class="n">{i + 1}</span>
+										<span class="what">
+											{row.place_name}<small>{row.canton}, mostly {row.main_pair}</small>
+										</span>
+										<span class="value">{percent(row.share)}</span>
+									</li>
+								{/each}
+							</ol>
 						</section>
 					{/if}
 
@@ -609,7 +759,9 @@
 						? ` ${formatDate(grid.days[day])}`
 						: data
 							? ` ${formatDate(data.index.date)}`
-							: ''}, six departures five minutes apart from {time}.
+							: ''}, six departures five minutes apart from {time}{without
+						? `, without ${REMOVAL_LABELS[without]}`
+						: ''}.
 				</span>
 				<span>
 					What it does not: the walk to the first stop or from the last (a change is a flat 2
@@ -628,20 +780,11 @@
 						<span>{hexagons.stations[cell]} stations</span>
 						<span>
 							{measure === 'r' ? 'reach' : 'reached from'}
-							{count(
-								cells[key(size, day, time)]?.[`${measure}30`]?.[cell] ??
-									hexagons[`${measure}30`][cell]!
-							)}
+							{count(shown?.[`${measure}30`][cell] ?? 0)}
 							·
-							{count(
-								cells[key(size, day, time)]?.[`${measure}60`]?.[cell] ??
-									hexagons[`${measure}60`][cell]!
-							)}
+							{count(shown?.[`${measure}60`][cell] ?? 0)}
 							·
-							{count(
-								cells[key(size, day, time)]?.[`${measure}90`]?.[cell] ??
-									hexagons[`${measure}90`][cell]!
-							)}
+							{count(shown?.[`${measure}90`][cell] ?? 0)}
 							{measure === 'r' ? 'places' : 'stations'} in 30 · 60 · 90 min
 							{#if change && before}
 								<br />change in {tau} min: {signed(Math.round(current[cell]! - before[cell]!))}
@@ -715,6 +858,13 @@
 		font-size: 11px;
 		line-height: 1.5;
 		color: var(--ink3);
+	}
+	.hint.apart {
+		margin-bottom: 18px;
+	}
+	caption.caps {
+		display: table-caption;
+		text-align: left;
 	}
 	.legend {
 		display: grid;

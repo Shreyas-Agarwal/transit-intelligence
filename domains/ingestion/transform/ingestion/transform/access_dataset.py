@@ -41,6 +41,15 @@ MAP_RESOLUTION = 7
 SAMPLES = 13
 BASELINE_DEPART = 12 * 3600
 BBOX = "45.7,47.9,5.9,10.6"
+#: What can be taken out of the network, by the engine's mode names (Objective 7).
+REMOVALS: dict[str, tuple[str, ...]] = {
+    "bus": ("bus",),
+    "rail": ("rail",),
+    "tram": ("tram",),
+    "ferry": ("ferry",),
+    "cable": ("cable", "funicular"),
+}
+ALL_MODES = 2**32 - 1
 
 
 class AccessCheckError(ValueError):
@@ -108,7 +117,22 @@ def _aggregate(samples: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def run_engine(timetable: Path, out: Path, depart: int, window: int, step: int) -> dict:
+def mode_mask(timetable: Path, without: str | None) -> int:
+    """The engine's bit mask of the modes that may be ridden when `without` is removed."""
+    names = json.loads((timetable / "meta.json").read_text())["modes"]
+    removed = REMOVALS[without] if without else ()
+    return ALL_MODES & ~sum(1 << i for i, name in enumerate(names) if name in removed)
+
+
+def dataset_label(depart: int, without: str | None = None) -> str:
+    """The folder of a dataset: "1200", or "1200_no_bus" with a mode removed."""
+    label = f"{depart // 3600:02d}{depart % 3600 // 60:02d}"
+    return f"{label}_no_{without}" if without else label
+
+
+def run_engine(
+    timetable: Path, out: Path, depart: int, window: int, step: int, modes: int = ALL_MODES
+) -> dict:
     subprocess.run(
         [
             str(engine_binary()),
@@ -124,6 +148,8 @@ def run_engine(timetable: Path, out: Path, depart: int, window: int, step: int) 
             str(step),
             "--threads",
             "0",
+            "--modes",
+            str(modes),
         ],
         check=True,
         capture_output=True,
@@ -138,19 +164,21 @@ def build_dataset(
     *,
     window: int = 1800,
     step: int = 300,
+    without: str | None = None,
     out: Path | None = None,
 ) -> Path:
     root = access_root() / version
     timetable = root / "timetable" / date.isoformat()
     if not (timetable / "meta.json").exists():
         build_bundle(version, date)
-    label = f"{depart // 3600:02d}{depart % 3600 // 60:02d}"
+    label = dataset_label(depart, without)
     out = out or root / "reachability" / date.isoformat() / label
     tmp = out.with_name(out.name + ".tmp")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
 
-    engine = run_engine(timetable, tmp / "engine", depart, window, step)
+    modes = mode_mask(timetable, without)
+    engine = run_engine(timetable, tmp / "engine", depart, window, step, modes)
     samples = pl.read_parquet(tmp / "engine" / "samples.parquet")
     typical = pl.read_parquet(tmp / "engine" / "typical.parquet")
     destinations = pl.read_parquet(tmp / "engine" / "destinations.parquet")
@@ -210,6 +238,7 @@ def build_dataset(
         "depart_secs": depart,
         "window_secs": window,
         "step_secs": step,
+        "without": without,
         "engine": engine,
         "checks": checks,
         "extremes": _extremes(ch),
@@ -429,12 +458,14 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Reachability dataset for a date and time")
     parser.add_argument("date", help="YYYY-MM-DD")
     parser.add_argument("--time", default="12:00", help="HH:MM, the first departure")
+    parser.add_argument("--without", choices=list(REMOVALS), help="a mode to take out")
     parser.add_argument("--version", default=None, help="snapshot; default: latest")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     hh, mm = (int(x) for x in args.time.split(":"))
     version = args.version or (silver_root() / "latest").resolve().name
-    print(build_dataset(version, dt.date.fromisoformat(args.date), hh * 3600 + mm * 60))
+    date = dt.date.fromisoformat(args.date)
+    print(build_dataset(version, date, hh * 3600 + mm * 60, without=args.without))
 
 
 if __name__ == "__main__":

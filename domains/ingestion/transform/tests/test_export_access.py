@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import shutil
 from pathlib import Path
 
 import polars as pl
 import pytest
 
+from ingestion.transform.access_dataset import REMOVALS
 from ingestion.transform.export_access import export_access
 
 VERSION = "gtfs_fp2027_test"
@@ -163,3 +165,34 @@ def test_hexagons_that_differ_from_the_baseline_stop_the_export(dataset: Path) -
     add_grid(dataset, broken=True)
     with pytest.raises(ValueError, match="other hexagons"):
         export_access(VERSION, DATE, "1200", dataset / "web")
+
+
+def test_exports_the_network_without_each_mode(dataset: Path) -> None:
+    root = dataset / "access" / VERSION
+    baseline = root / "reachability" / DATE.isoformat() / "1200"
+    for mode in REMOVALS:
+        shutil.copytree(baseline, baseline.with_name(f"1200_no_{mode}"))
+    timetable = root / "timetable" / DATE.isoformat()
+    timetable.mkdir(parents=True)
+    (timetable / "meta.json").write_text(json.dumps({"modes": ["bus", "rail"]}))
+    (root / "modes").mkdir()
+    (root / "modes" / "summary.json").write_text(json.dumps({"journeys": 5}))
+    without = {f"{k}_no_{m}": [1.0] for k in ("median_r60", "under_floor") for m in REMOVALS}
+    pl.DataFrame({"canton": ["CH"], "stations": [1], **without}).write_parquet(
+        root / "modes" / "cantons.parquet"
+    )
+    pl.DataFrame(
+        {"station_idx": [0], "r60": [5.0], **{f"r60_no_{m}": [2.0] for m in REMOVALS}}
+    ).write_parquet(root / "modes" / "stations.parquet")
+
+    target = export_access(VERSION, DATE, "1200", dataset / "web")
+    index = json.loads((target / "index.json").read_text())
+    assert list(index["without"]) == list(REMOVALS)
+    assert index["without"]["bus"] == 2**32 - 2
+    modes = json.loads((target / "modes.json").read_text())
+    assert modes["summary"]["journeys"] == 5
+    assert modes["without"]["rail"]["figures"]["share"]["CH"] == [0.01, 0.02, 0.03]
+    assert modes["without"]["rail"]["cantons"][0]["median_r60"] == 1.0
+    assert json.loads((target / "cells_r7_no_bus.json").read_text())["r60"] == [0.0, 1.2]
+    stations = json.loads((target / "modes_stations.json").read_text())
+    assert (stations["all"], stations["ferry"]) == ([5.0], [2.0])

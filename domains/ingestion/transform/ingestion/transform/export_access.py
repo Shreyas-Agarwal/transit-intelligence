@@ -27,6 +27,12 @@ With a frequency dataset (`access_frequency`) next to it, also:
 * `frequency.json`: the summary (lowest frequency, bus-only, rail on some days only, the lowest
   decile), the ten hubs and the cantons' table.
 
+With a mode dataset (`access_modes`) next to it, also:
+
+* `cells_r<N>_no_<mode>.json`: the values of every hexagon at the baseline without a mode;
+* `modes.json`: for each removed mode the figures and the cantons, and the findings;
+* `modes_stations.json`: R(60) of each station with every mode and without each one.
+
 Resolution 8 (59,000 cells) is for the Gini only and is not exported.
 """
 
@@ -41,6 +47,7 @@ from pathlib import Path
 
 import polars as pl
 
+from .access_dataset import REMOVALS, dataset_label, mode_mask
 from .access_geo import BOUNDARIES
 from .silver_paths import access_root
 
@@ -102,6 +109,64 @@ def _values(frame: pl.DataFrame) -> dict[str, list[float]]:
     return out
 
 
+def _figures(folder: Path) -> dict[str, object]:
+    """The network share, the Gini and the Lorenz curves of one dataset."""
+    network = json.loads((folder / "network.json").read_text())
+    inequality = json.loads((folder / "inequality.json").read_text())["resolutions"]
+    return {
+        "share": {
+            scope: [share[f"share_{tau}"] for tau in TAUS]
+            for scope, share in {"CH": network["national"], **network["cantons"]}.items()
+        },
+        "gini": {res: [inequality[res][f"r{tau}"]["gini"] for tau in TAUS] for res in inequality},
+        "lorenz": [inequality[str(MAP_RESOLUTIONS[-1])][f"r{tau}"]["lorenz"] for tau in TAUS],
+    }
+
+
+def _cell_values(folder: Path, resolution: int, tmp: Path) -> dict[str, list[float]]:
+    """The values of a dataset's hexagons, which must be those of the exported baseline."""
+    order = json.loads((tmp / f"hexagons_r{resolution}.json").read_text())["id"]
+    frame = pl.read_parquet(folder / f"hexagons_r{resolution}.parquet").sort("cell")
+    if frame["cell"].to_list() != order:
+        raise ValueError(f"{folder} has other hexagons than the baseline")
+    return _values(frame)
+
+
+def _modes(
+    root: Path, date: dt.date, depart: int, tmp: Path, write: Callable[[str, object], None]
+) -> dict[str, int]:
+    """The files of the network without each mode; returns the engine's mask for each."""
+    folder = root / "modes"
+    cantons = pl.read_parquet(folder / "cantons.parquet")
+    without: dict[str, object] = {}
+    for mode in REMOVALS:
+        dataset = root / "reachability" / date.isoformat() / dataset_label(depart, mode)
+        for resolution in MAP_RESOLUTIONS:
+            write(f"cells_r{resolution}_no_{mode}.json", _cell_values(dataset, resolution, tmp))
+        without[mode] = {
+            "figures": _figures(dataset),
+            "cantons": cantons.select(
+                "canton",
+                "stations",
+                pl.col(f"median_r60_no_{mode}").alias("median_r60"),
+                pl.col(f"under_floor_no_{mode}").alias("share_under_floor"),
+            ).to_dicts(),
+        }
+    summary = json.loads((folder / "summary.json").read_text())
+    write("modes.json", {"without": without, "summary": summary})
+    stations = pl.read_parquet(folder / "stations.parquet").sort("station_idx")
+    write(
+        "modes_stations.json",
+        {
+            "idx": stations["station_idx"].to_list(),
+            "all": stations["r60"].to_list(),
+            **{mode: stations[f"r60_no_{mode}"].to_list() for mode in REMOVALS},
+        },
+    )
+    timetable = root / "timetable" / date.isoformat()
+    return {mode: mode_mask(timetable, mode) for mode in REMOVALS}
+
+
 def _temporal(root: Path, tmp: Path, write: Callable[[str, object], None]) -> dict[str, object]:
     """The files of the time and day grid; returns what the index says about it."""
     temporal = root / "temporal"
@@ -113,32 +178,18 @@ def _temporal(root: Path, tmp: Path, write: Callable[[str, object], None]) -> di
     }
     times = sorted(grid["time"].unique().to_list())
     for resolution in MAP_RESOLUTIONS:
-        order = json.loads((tmp / f"hexagons_r{resolution}.json").read_text())["id"]
         for day, date in days.items():
             for time in times:
                 cells = root / "reachability" / date.isoformat() / time.replace(":", "")
-                frame = pl.read_parquet(cells / f"hexagons_r{resolution}.parquet").sort("cell")
-                if frame["cell"].to_list() != order:
-                    raise ValueError(f"{cells} has other hexagons than the baseline")
-                write(f"cells_r{resolution}_{day}_{time.replace(':', '')}.json", _values(frame))
+                write(
+                    f"cells_r{resolution}_{day}_{time.replace(':', '')}.json",
+                    _cell_values(cells, resolution, tmp),
+                )
     figures: dict[str, object] = {}
     for day, date in days.items():
         for time in times:
             folder = root / "reachability" / date.isoformat() / time.replace(":", "")
-            network = json.loads((folder / "network.json").read_text())
-            inequality = json.loads((folder / "inequality.json").read_text())["resolutions"]
-            figures[f"{day}_{time.replace(':', '')}"] = {
-                "share": {
-                    scope: [share[f"share_{tau}"] for tau in TAUS]
-                    for scope, share in {"CH": network["national"], **network["cantons"]}.items()
-                },
-                "gini": {
-                    res: [inequality[res][f"r{tau}"]["gini"] for tau in TAUS] for res in inequality
-                },
-                "lorenz": [
-                    inequality[str(MAP_RESOLUTIONS[-1])][f"r{tau}"]["lorenz"] for tau in TAUS
-                ],
-            }
+            figures[f"{day}_{time.replace(':', '')}"] = _figures(folder)
     write("figures.json", figures)
     stations = pl.read_parquet(temporal / "stations.parquet").sort("station_idx")
     # The quiet flags follow from R(60) and the floor, so they are not sent.
@@ -248,6 +299,8 @@ def export_access(version: str, date: dt.date, label: str, out: Path) -> Path:
     if (root / "frequency" / "summary.json").exists():
         _municipalities(root / "frequency", write)
     depart = int(diagnostics["depart_secs"])
+    has_modes = (root / "modes" / "summary.json").exists()
+    without = _modes(root, date, depart, tmp, write) if has_modes else None
     grid = _temporal(root, tmp, write) if (root / "temporal" / "summary.json").exists() else None
     write(
         "index.json",
@@ -268,6 +321,8 @@ def export_access(version: str, date: dt.date, label: str, out: Path) -> Path:
             "note": HEX_NOTE,
             "timetable": f"{version}/timetable/{date.isoformat()}",
             "grid": grid,
+            # What can be removed, with the mode mask the engine takes for it.
+            "without": without,
         },
     )
     shutil.rmtree(target, ignore_errors=True)

@@ -101,15 +101,17 @@ class Engine:
             raise EngineError("The routing engine did not answer")
         return json.loads(line)
 
-    def ask(self, station: int, depart: int | None = None) -> dict:
-        """The engine's answer for one origin: `[place, seconds]` pairs within the horizon."""
+    def ask(self, station: int, depart: int, modes: int | None = None) -> dict:
+        """The engine's answer for one origin: `[place, seconds]` pairs within the horizon.
+        `modes` is the mask of the modes that may be ridden, all of them when it is not given."""
         with self._lock:
             if self._process is None or self._process.poll() is not None:
                 self._process = self._start()
             process = self._process
             assert process.stdin is not None
             try:
-                process.stdin.write(f"{station}\n" if depart is None else f"{station} {depart}\n")
+                line = f"{station} {depart}" if modes is None else f"{station} {depart} {modes}"
+                process.stdin.write(line + "\n")
                 process.stdin.flush()
                 return self._read(process, ANSWER_TIMEOUT_S)
             except (BrokenPipeError, OSError) as error:
@@ -150,17 +152,34 @@ def choose(about: dict, day: str | None, time: str | None) -> tuple[str, str, st
     return day, grid["days"][day], time
 
 
+def mask_without(about: dict, mode: str | None, date: str, time: str) -> int | None:
+    """The engine's mask with `mode` removed, which the dataset has at its baseline only."""
+    if mode is None:
+        return None
+    masks = about.get("without") or {}
+    if mode not in masks:
+        raise BadChoice(f"No removal of {mode}; the choices are {', '.join(masks) or 'none'}")
+    if (date, time) != (about["date"], about["time"]):
+        raise BadChoice(f"A mode is removed on {about['date']} at {about['time']} only")
+    return masks[mode]
+
+
 def reached_from(
-    about: dict, station: int, day: str | None = None, time: str | None = None
+    about: dict,
+    station: int,
+    day: str | None = None,
+    time: str | None = None,
+    without: str | None = None,
 ) -> dict:
     """The places reached from `station` within 90 minutes of a departure on one day and time of
-    the grid (the baseline when none is given)."""
+    the grid (the baseline when none is given), or at the baseline without one mode."""
     started = time_module.perf_counter()
     day, date, time = choose(about, day, time)
+    modes = mask_without(about, without, date, time)
     hours, minutes = (int(x) for x in time.split(":"))
     depart = hours * 3600 + minutes * 60
     timetable = f"{about['snapshot']}/timetable/{date}"
-    answer = engine_for(timetable, depart).ask(station, depart)
+    answer = engine_for(timetable, depart).ask(station, depart, modes)
     if "error" in answer:
         raise KeyError(station)
     dataset = (
@@ -181,6 +200,7 @@ def reached_from(
         "day": day,
         "depart": time,
         "date": date,
+        "without": without,
         "places": sorted(reached, key=lambda r: r["minutes"]),
         "took_ms": round((time_module.perf_counter() - started) * 1000),
     }

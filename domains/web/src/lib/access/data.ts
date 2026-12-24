@@ -21,6 +21,11 @@ export interface Grid {
 	floor: number;
 }
 
+/** What can be taken out of the network; cable cars go with the funiculars. */
+export type Removal = 'bus' | 'rail' | 'tram' | 'ferry' | 'cable';
+export const REMOVALS: readonly Removal[] = ['bus', 'rail', 'tram', 'ferry', 'cable'];
+
+/** Names the values of a day and time, as the files and figures do. */
 export const cellKey = (day: Day, time: string) => `${day}_${time.replace(':', '')}`;
 
 export interface Extreme {
@@ -46,6 +51,8 @@ export interface AccessIndex {
 	extremes: { most_connected: Extreme[]; least_connected: Extreme[] };
 	note: string;
 	grid: Grid | null;
+	/** The modes that can be taken out, at the baseline only; null when that was not computed. */
+	without: Record<Removal, number> | null;
 }
 
 /** What differs between the cells of the grid: the values of every hexagon, in file order. */
@@ -73,6 +80,30 @@ export interface Temporal {
 	cantons: CantonTime[];
 	summary: Record<string, unknown>;
 }
+
+/** What `modes.json` says of one removal, and of the journeys with every mode. */
+export interface ModeSummary {
+	journeys: number;
+	uses: Record<string, number>;
+	multimodal: number;
+	bus_then_rail: number;
+	without: Record<
+		Removal,
+		{ pairs_lost: number; pairs_lost_to_kept: number; stations_cut_off: number }
+	>;
+	interchanges: { place_name: string; canton: string; share: number; main_pair: string }[];
+}
+
+export interface ModeData {
+	without: Record<
+		Removal,
+		{ figures: Figures; cantons: Pick<CantonTime, 'canton' | 'median_r60' | 'share_under_floor'>[] }
+	>;
+	summary: ModeSummary;
+}
+
+/** R(60) per station, in the order of `idx`: with every mode, and without each one. */
+export type ModeStations = { idx: number[] } & Record<'all' | Removal, number[]>;
 
 /** Per station, in the order of `idx`; `null` where the ratio has nothing to start from. */
 export type TemporalStations = { idx: number[] } & Record<string, (number | null)[]>;
@@ -151,6 +182,7 @@ export interface Origin {
 	day: Day;
 	depart: string;
 	date: string;
+	without: Removal | null;
 	places: Reached[];
 	took_ms: number;
 }
@@ -163,6 +195,7 @@ export interface Access {
 	network: Network;
 	figures: Record<string, Figures>;
 	temporal: Temporal | null;
+	modes: ModeData | null;
 }
 
 export const UNAVAILABLE =
@@ -186,24 +219,31 @@ export const loadHexagons = (resolution: number) => file<Hexagons>(`hexagons_r${
 export async function loadAccess(): Promise<Access> {
 	if (isPublished()) throw new Error(UNAVAILABLE);
 	const index = await file<AccessIndex>('index.json');
-	const [hexagons, stations, inequality, network, figures, temporal] = await Promise.all([
+	const [hexagons, stations, inequality, network, figures, temporal, modes] = await Promise.all([
 		loadHexagons(index.map_resolution),
 		file<Stations>('stations.json'),
 		file<Inequality>('inequality.json'),
 		file<Network>('network.json'),
 		index.grid ? file<Record<string, Figures>>('figures.json') : Promise.resolve({}),
-		index.grid ? file<Temporal>('temporal.json') : Promise.resolve(null)
+		index.grid ? file<Temporal>('temporal.json') : Promise.resolve(null),
+		index.without ? file<ModeData>('modes.json') : Promise.resolve(null)
 	]);
-	return { index, hexagons, stations, inequality, network, figures, temporal };
+	return { index, hexagons, stations, inequality, network, figures, temporal, modes };
 }
 
-export const loadCells = (resolution: number, day: Day, time: string) =>
-	file<Values>(`cells_r${resolution}_${cellKey(day, time)}.json`);
+/** `cell` is a `cellKey`, or `no_<mode>`. */
+export const loadCells = (resolution: number, cell: string) =>
+	file<Values>(`cells_r${resolution}_${cell}.json`);
+
+export const loadModeStations = () => file<ModeStations>('modes_stations.json');
 
 export const loadTemporalStations = () => file<TemporalStations>('temporal_stations.json');
 
-export const loadOrigin = (station: number, day: Day, time: string) =>
-	fetchJson<Origin>(`/api/access/origin?station=${station}&day=${day}&time=${time}`);
+export const loadOrigin = (station: number, day: Day, time: string, without: Removal | null) =>
+	fetchJson<Origin>(
+		`/api/access/origin?station=${station}&day=${day}&time=${time}` +
+			(without ? `&without=${without}` : '')
+	);
 
 /** One municipality's figures, as `municipalities.json` carries them in its features. */
 export interface Municipality {
