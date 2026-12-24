@@ -1,5 +1,5 @@
 /** What the Access page works out from its files: bins, labels, the table of cantons, picking. */
-import type { Network, Share, Stations, Tau } from './data';
+import type { Municipality, Network, Share, Stations, Tau } from './data';
 
 /** The seven bins of a heatmap: none, then six steps up. */
 export const BINS = 7;
@@ -217,3 +217,23 @@ export function clock(seconds: number | null | undefined): string | null {
 }
 
 export const DAY_LABELS = { weekday: 'Mon–Fri', saturday: 'Saturday', sunday: 'Sunday' } as const;
+
+/** What the municipality map can be coloured by, and how a municipality's value is read. */
+export const MUNICIPALITY_MEASURES = {
+	r60: { label: 'Places reached in 60 min', unit: 'places', of: (m: Municipality) => m.r60 },
+	dph: {
+		label: 'Departures per hour, 06–22',
+		unit: 'per hour',
+		of: (m: Municipality) => m.dph_weekday
+	},
+	bus: {
+		label: 'Share of departures by bus, %',
+		unit: '%',
+		of: (m: Municipality) => Math.round((m.share_bus ?? 0) * 100)
+	},
+	index: { label: 'Index, 0–100', unit: '', of: (m: Municipality) => Math.round(m.index) }
+} as const;
+export type MunicipalityMeasure = keyof typeof MUNICIPALITY_MEASURES;
+
+/** A rate to one decimal below ten, whole above: "0.4", "4.5", "12". */
+export const rate = (x: number) => (x < 10 ? x.toFixed(1) : Math.round(x).toString());

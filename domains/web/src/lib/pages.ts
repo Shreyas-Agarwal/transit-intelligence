@@ -36,6 +36,13 @@ export const PAGES: Page[] = [
 		api: true
 	},
 	{
+		path: '/access/municipalities',
+		title: 'Municipalities — Transit Intelligence',
+		description:
+			'How often public transport departs from each Swiss municipality, by which modes, and which municipalities reach the fewest places: the timetable only, with no population weighting.',
+		api: true
+	},
+	{
 		path: '/delays',
 		title: 'Delays — Transit Intelligence',
 		description:
