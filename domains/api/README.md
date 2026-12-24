@@ -40,7 +40,7 @@ uv run python -m ingestion.transform --version <snapshot>
   its times at each station.
 - `GET /api/access/<file>`: one of the files `export_access` wrote (`index.json`, `stations.json`,
   `hexagons_r6.json`, `hexagons_r7.json`, `inequality.json`, `network.json`, `figures.json`,
-  `temporal.json`, `temporal_stations.json`, and `cells_r<6|7>_<day>_<HHMM>.json`, the values of every
+  `temporal.json`, `temporal_stations.json`, `municipalities.json`, `frequency.json`, and `cells_r<6|7>_<day>_<HHMM>.json`, the values of every
   hexagon for one day and time of the grid); nothing else is served. Read from `<web data>/access`.
 - `GET /api/access/origin?station=<idx>[&day=weekday|saturday|sunday][&time=HH:MM]`: the places reached
   from one station within 90 minutes, with the minutes each took, for one departure of the grid (the

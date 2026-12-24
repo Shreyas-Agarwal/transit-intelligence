@@ -67,7 +67,13 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         )
     )
     (web / "access" / "stations.json").write_text('{"count":0}')
-    for name in ("figures.json", "temporal.json", "temporal_stations.json"):
+    for name in (
+        "figures.json",
+        "temporal.json",
+        "temporal_stations.json",
+        "municipalities.json",
+        "frequency.json",
+    ):
         (web / "access" / name).write_text("{}")
     access._places.cache_clear()
     yield tmp_path
@@ -84,7 +90,13 @@ def test_serves_an_exported_file(data: Path) -> None:
 
 def test_serves_the_temporal_files(data: Path) -> None:
     client = TestClient(app)
-    for name in ("figures.json", "temporal.json", "temporal_stations.json"):
+    for name in (
+        "figures.json",
+        "temporal.json",
+        "temporal_stations.json",
+        "municipalities.json",
+        "frequency.json",
+    ):
         assert client.get(f"/api/access/{name}").status_code == 200
 
 
