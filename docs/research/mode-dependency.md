@@ -63,10 +63,10 @@ Stettbach 1.2%. Every journey counts once, however many people make it, so this 
 
 ## Method and limits
 
-- Each removal is a full run of the engine with the mode masked, over every station. The run stops if any station reaches more without a mode
+* Each removal is a full run of the engine with the mode masked, over every station. The run stops if any station reaches more without a mode
   than with it; none does. The journeys are rebuilt from the engine's parent pointers, and a test checks that there is exactly one for each place counted.
-- **No walk to the next stop.** Walking is only the feed's transfers. The funicular stops of Zürich, Bern, Lugano and Neuchâtel come out as cut off
+* **No walk to the next stop.** Walking is only the feed's transfers. The funicular stops of Zürich, Bern, Lugano and Neuchâtel come out as cut off
   without cable cars, though a tram or bus stop may be a few minutes away. The stations cut off are an upper bound.
-- **One earliest journey per pair.** Another may arrive at the same minute with other modes, so the shares by mode depend a little on which one the search keeps.
-- The loss to places still served is over all origins, those abroad included, since it is read from the destinations' side.
-- One weekday at noon. The engine's limits (ADR 0024) apply.
+* **One earliest journey per pair.** Another may arrive at the same minute with other modes, so the shares by mode depend a little on which one the search keeps.
+* The loss to places still served is over all origins, those abroad included, since it is read from the destinations' side.
+* One weekday at noon. The engine's limits (ADR 0024) apply.
