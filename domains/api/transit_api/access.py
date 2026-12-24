@@ -67,9 +67,10 @@ def _places(path: Path) -> dict[int, Place]:
 class Engine:
     """One `access serve` process, asked one origin at a time."""
 
-    def __init__(self, timetable: Path, depart: int) -> None:
+    def __init__(self, timetable: Path, depart: int, disruption: Path | None = None) -> None:
         self.timetable = timetable
         self.depart = depart
+        self.disruption = disruption
         self._process: subprocess.Popen[str] | None = None
         self._lock = threading.Lock()
 
@@ -77,8 +78,11 @@ class Engine:
         binary = engine_binary()
         if not binary.is_file():
             raise EngineError(f"The routing engine is not built: {binary}")
+        command = [str(binary), "serve", str(self.timetable), "--depart", str(self.depart)]
+        if self.disruption is not None:
+            command += ["--disruption", str(self.disruption)]
         process = subprocess.Popen(
-            [str(binary), "serve", str(self.timetable), "--depart", str(self.depart)],
+            command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -126,14 +130,21 @@ class Engine:
                 self._process = None
 
 
-_engines: dict[Path, Engine] = {}
+_engines: dict[tuple[Path, Path | None], Engine] = {}
+_choosing = threading.Lock()
 
 
-def engine_for(timetable: str, depart: int) -> Engine:
-    path = silver.access_root() / timetable
-    if path not in _engines:
-        _engines[path] = Engine(path, depart)
-    return _engines[path]
+def engine_for(timetable: str, depart: int, disruption: Path | None = None) -> Engine:
+    """The engine of a timetable. Only one disrupted timetable is kept in memory at a time; the
+    next one asked for takes its place."""
+    key = (silver.access_root() / timetable, disruption)
+    with _choosing:
+        if key not in _engines:
+            if disruption is not None:
+                for other in [k for k in _engines if k[1] is not None]:
+                    _engines.pop(other).close()
+            _engines[key] = Engine(key[0], depart, disruption)
+        return _engines[key]
 
 
 class BadChoice(ValueError):
@@ -164,22 +175,39 @@ def mask_without(about: dict, mode: str | None, date: str, time: str) -> int | N
     return masks[mode]
 
 
+def disruption_of(about: dict, closed: str | None, date: str, time: str) -> Path | None:
+    """What the engine takes out when `closed` is, which the dataset has at its baseline only."""
+    if closed is None:
+        return None
+    known = [c["slug"] for c in about.get("closed") or []]
+    if closed not in known:
+        raise BadChoice(f"No closure called {closed}; the choices are {', '.join(known) or 'none'}")
+    if (date, time) != (about["date"], about["time"]):
+        raise BadChoice(f"A closure is on {about['date']} at {about['time']} only")
+    return silver.access_root() / about["snapshot"] / "closures" / closed / "disruption.json"
+
+
 def reached_from(
     about: dict,
     station: int,
     day: str | None = None,
     time: str | None = None,
     without: str | None = None,
+    closed: str | None = None,
 ) -> dict:
     """The places reached from `station` within 90 minutes of a departure on one day and time of
-    the grid (the baseline when none is given), or at the baseline without one mode."""
+    the grid (the baseline when none is given), or at the baseline without one mode or with one
+    corridor closed."""
     started = time_module.perf_counter()
     day, date, time = choose(about, day, time)
+    if without and closed:
+        raise BadChoice("A mode or a corridor can be taken out, not both")
     modes = mask_without(about, without, date, time)
+    disruption = disruption_of(about, closed, date, time)
     hours, minutes = (int(x) for x in time.split(":"))
     depart = hours * 3600 + minutes * 60
     timetable = f"{about['snapshot']}/timetable/{date}"
-    answer = engine_for(timetable, depart).ask(station, depart, modes)
+    answer = engine_for(timetable, depart, disruption).ask(station, depart, modes)
     if "error" in answer:
         raise KeyError(station)
     dataset = (
@@ -201,6 +229,7 @@ def reached_from(
         "depart": time,
         "date": date,
         "without": without,
+        "closed": closed,
         "places": sorted(reached, key=lambda r: r["minutes"]),
         "took_ms": round((time_module.perf_counter() - started) * 1000),
     }

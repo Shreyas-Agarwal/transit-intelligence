@@ -386,12 +386,16 @@ ACCESS_FILES = frozenset(
         "frequency.json",
         "modes.json",
         "modes_stations.json",
+        "closures.json",
+        "closures_stations.json",
     }
 )
-# One file of values for each hexagon resolution and day and time of the grid, or removed mode.
+# One file of values for each hexagon resolution and day and time of the grid, removed mode, or
+# closure.
 ACCESS_CELLS = re.compile(
     r"cells_r[67]_((weekday|saturday|sunday)_[0-2][0-9][0-5][0-9]"
-    r"|no_(bus|rail|tram|ferry|cable))\.json"
+    r"|no_(bus|rail|tram|ferry|cable)"
+    r"|closed_[a-z0-9]+(-[a-z0-9]+)*)\.json"
 )
 
 
@@ -403,6 +407,9 @@ def access_origin(
     without: Annotated[
         str | None, Query(description="a removed mode: bus, rail, tram, ferry or cable")
     ] = None,
+    closed: Annotated[
+        str | None, Query(description="a closed corridor or cut service, by its name in the index")
+    ] = None,
 ) -> dict:
     """The places reachable from one station within 90 minutes, with minutes taken, at the
     dataset's first departure (one search; the answer is the earliest arrival at each place)."""
@@ -410,7 +417,7 @@ def access_origin(
     if about is None:
         raise HTTPException(404, "No access data; run export_access")
     try:
-        return access.reached_from(about, station, day, time, without)
+        return access.reached_from(about, station, day, time, without, closed)
     except access.BadChoice as error:
         raise HTTPException(422, str(error)) from error
     except KeyError:

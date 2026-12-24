@@ -3,7 +3,7 @@
 The site: a home page, the network map, the network analysis and the delay cascade, built as static
 files with SvelteKit
 ([ADR 0013](../../docs/architecture/adr/0013-adopt-polyglot-domain-driven-monorepo-architecture.md#amendments)).
-There is no basemap, and nothing is loaded from another server
+The map has no basemap, and nothing is loaded from another server
 ([ADR 0018](../../docs/architecture/adr/0018-web-application-and-map-context.md)). The network view
 needs no backend; the Compare and Run views call [the API](../api/README.md) under `/api`.
 
@@ -39,6 +39,7 @@ The Access page reads `static/data/access/`, which `export_access` writes (see
 through `/api/access`; picking a station asks the API's routing engine. The published site does not
 carry it yet: its link is hidden there, and it is not in the sitemap.
 Its mode selector reads `modes.json`, `modes_stations.json` and `cells_r<N>_no_<mode>.json`, and is hidden without them.
+Its closures read `closures.json`, `closures_stations.json` and `cells_r<N>_closed_<name>.json` in the same way.
 `/access/municipalities` shows the municipality layer (`municipalities.json`, `frequency.json`) the same way.
 
 The Delays page also needs the delay experiments of the same snapshot to have been run before the

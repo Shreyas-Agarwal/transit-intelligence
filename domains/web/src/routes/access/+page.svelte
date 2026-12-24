@@ -6,6 +6,7 @@
 		DAYS,
 		loadAccess,
 		loadCells,
+		loadClosureStations,
 		loadHexagons,
 		loadModeStations,
 		loadOrigin,
@@ -13,6 +14,7 @@
 		REMOVALS,
 		TAUS,
 		type Access,
+		type ClosureStations,
 		type Day,
 		type Hexagons,
 		type ModeStations,
@@ -27,6 +29,7 @@
 		binLabels,
 		binOf,
 		clock,
+		closureLosses,
 		DAY_LABELS,
 		diffBin,
 		diffEdges,
@@ -84,12 +87,15 @@
 	let fromTime = $state('06:00');
 	/** A mode taken out of the network, which is computed for the baseline day and time only. */
 	let without = $state<Removal | null>(null);
+	/** A closed corridor or cut service, by name; the same, and never together with a mode. */
+	let closed = $state<string | null>(null);
 	let data: Access | undefined = $state.raw();
 	let hexagons: Hexagons | undefined = $state.raw();
 	/** The values loaded so far, by resolution and cell (a day and time, or a removed mode). */
 	let cells = $state.raw<Record<string, Values>>({});
 	let temporalStations: TemporalStations | undefined = $state.raw();
 	let modeStations: ModeStations | undefined = $state.raw();
+	let closureStations: ClosureStations | undefined = $state.raw();
 	let map: AccessMap | undefined;
 	let error = $state('');
 	let hover = $state<number | null>(null);
@@ -106,26 +112,64 @@
 	const timeOptions = $derived((grid?.times ?? [time]).map((t) => ({ value: t, label: t })));
 	const baseDay: Day = 'weekday';
 	const baseTime = $derived(data?.index.time ?? '12:00');
-	const change = $derived(mode === 'change' && (grid !== null || without !== null));
-	const nowCell = $derived(without ? `no_${without}` : cellKey(day, time));
+	/** The cell of what is taken out of the network, if anything is. */
+	const takenOut = $derived(without ? `no_${without}` : closed ? `closed_${closed}` : null);
+	const isTakenOut = (cell: string) => cell.startsWith('no_') || cell.startsWith('closed_');
+	const change = $derived(mode === 'change' && (grid !== null || takenOut !== null));
+	const nowCell = $derived(takenOut ?? cellKey(day, time));
 	/** What a change is measured from: another day and time, or the whole network. */
-	const thenCell = $derived(without ? cellKey(baseDay, baseTime) : cellKey(fromDay, fromTime));
+	const thenCell = $derived(takenOut ? cellKey(baseDay, baseTime) : cellKey(fromDay, fromTime));
 	const removalOf = (cell: string) =>
-		cell.startsWith('no_') ? data?.modes?.without[cell.slice(3) as Removal] : undefined;
+		cell.startsWith('no_')
+			? data?.modes?.without[cell.slice(3) as Removal]
+			: cell.startsWith('closed_')
+				? data?.closures?.closed[cell.slice(7)]
+				: undefined;
 
-	function takeOut(value: Removal | 'none') {
-		without = value === 'none' ? null : value;
-		if (!without) return;
+	function toBaseline() {
 		day = baseDay;
 		time = baseTime;
 	}
+	function takeOut(value: Removal | 'none') {
+		without = value === 'none' ? null : value;
+		closed = null;
+		if (without) toBaseline();
+	}
+	function close(value: string) {
+		closed = value || null;
+		without = null;
+		if (!closed) return;
+		toBaseline();
+		// A closure changes little of the country, so its map is of what is lost.
+		mode = 'change';
+	}
+
+	const scenarios = $derived(data?.closures?.summary.scenarios ?? []);
+	const corridors = $derived(
+		scenarios.filter((s) => s.kind === 'corridor').sort((a, b) => b.r60_lost - a.r60_lost)
+	);
+	const services = $derived(scenarios.filter((s) => s.kind === 'service'));
+	const interchanges = $derived(
+		scenarios.filter((s) => s.kind === 'interchange').sort((a, b) => b.r60_lost - a.r60_lost)
+	);
+	const closure = $derived(scenarios.find((s) => s.slug === closed));
+	/** What is taken out, as it reads after "with". */
+	const disturbed = $derived(
+		without
+			? `without ${REMOVAL_LABELS[without]}`
+			: closure
+				? closure.kind === 'corridor'
+					? `with ${closure.name} closed`
+					: `with ${closure.name[0]!.toLowerCase() + closure.name.slice(1)}`
+				: ''
+	);
 
 	// Values of the chosen cell, and of the one it is compared with.
 	function need(resolution: number, cell: string) {
 		const id = `${resolution}_${cell}`;
 		if (!data || id in cells) return;
 		// Without a grid the baseline is in the hexagon file itself.
-		if (!grid && !cell.startsWith('no_')) return;
+		if (!grid && !isTakenOut(cell)) return;
 		loadCells(resolution, cell)
 			.then((values) => {
 				cells = { ...cells, [id]: values };
@@ -140,7 +184,7 @@
 	const measureKey = $derived(`${measure}${tau}` as keyof Values);
 	const valuesOf = (cell: string): Values | undefined => {
 		if (!hexagons) return undefined;
-		if (!grid && !cell.startsWith('no_')) return hexagons;
+		if (!grid && !isTakenOut(cell)) return hexagons;
 		return cells[`${size}_${cell}`];
 	};
 	const shown = $derived(valuesOf(nowCell));
@@ -158,8 +202,8 @@
 	);
 	const labels = $derived.by(() => {
 		if (!change) return binLabels(edges);
-		// Taking a mode out never adds a place, so its legend has no gains.
-		return diffLabels(changeEdges).slice(0, without ? 4 : undefined);
+		// Taking something out never adds a place, so its legend has no gains.
+		return diffLabels(changeEdges).slice(0, takenOut ? 4 : undefined);
 	});
 	const colours = $derived(change ? diverging(dark) : ramp(dark));
 	const bins = $derived.by(() => {
@@ -252,6 +296,23 @@
 		return (['all', ...REMOVALS] as const).map((m) => modeStations![m][row]!);
 	});
 
+	const closureEach = $derived.by(() => {
+		if (picked === null || !data?.closures || !closureStations) return null;
+		const row = closureStations.idx.indexOf(data.stations.idx[picked]!);
+		if (row < 0) return null;
+		const known = [...corridors, ...services];
+		return {
+			all: closureStations.all[row]!,
+			losses: closureLosses(
+				closureStations,
+				row,
+				known.map((s) => s.slug)
+			)
+				.slice(0, 5)
+				.map((c) => ({ ...c, name: known.find((s) => s.slug === c.slug)!.name }))
+		};
+	});
+
 	let asked = 0;
 	async function ask(i: number) {
 		if (!data) return;
@@ -259,7 +320,7 @@
 		const [lon, lat] = [data.stations.lon[i]!, data.stations.lat[i]!];
 		asking = true;
 		try {
-			const found = await loadOrigin(data.stations.idx[i]!, day, time, without);
+			const found = await loadOrigin(data.stations.idx[i]!, day, time, without, closed);
 			// A later question, or none, has taken its place.
 			if (picked !== i || turn !== asked) return;
 			origin = found;
@@ -281,12 +342,15 @@
 		if (grid && !temporalStations) loadTemporalStations().then((t) => (temporalStations = t), fail);
 		if (data.index.without && !modeStations)
 			loadModeStations().then((m) => (modeStations = m), fail);
+		if (data.index.closed && !closureStations)
+			loadClosureStations().then((c) => (closureStations = c), fail);
 	}
-	// The search follows the day and time chosen, and the mode taken out.
+	// The search follows the day and time chosen, and what is taken out.
 	$effect(() => {
 		void day;
 		void time;
 		void without;
+		void closed;
 		if (picked !== null) void ask(picked);
 	});
 	function clear() {
@@ -377,7 +441,26 @@
 							/>
 						</div>
 					{/if}
-					{#if without}
+					{#if corridors.length}
+						<div class="field-group">
+							<label class="caps" for="closure">Close a corridor or cut a service</label>
+							<select
+								id="closure"
+								class="box"
+								value={closed ?? ''}
+								onchange={(e) => close(e.currentTarget.value)}
+							>
+								<option value="">None</option>
+								<optgroup label="Corridor closed to trains">
+									{#each corridors as s (s.slug)}<option value={s.slug}>{s.name}</option>{/each}
+								</optgroup>
+								<optgroup label="Service cut">
+									{#each services as s (s.slug)}<option value={s.slug}>{s.name}</option>{/each}
+								</optgroup>
+							</select>
+						</div>
+					{/if}
+					{#if takenOut}
 						<div class="field-group">
 							<span class="caps">Show</span>
 							<Segmented
@@ -391,9 +474,17 @@
 							/>
 						</div>
 						<p class="hint apart">
-							A thought experiment, {DAY_LABELS[baseDay]} from {baseTime} only: all {REMOVAL_LABELS[
-								without
-							]} are gone and nothing replaces them.
+							{#if without}
+								A thought experiment, {DAY_LABELS[baseDay]} from {baseTime} only: all {REMOVAL_LABELS[
+									without
+								]} are gone and nothing replaces them.
+							{:else if closure}
+								{DAY_LABELS[baseDay]} from {baseTime} only. {count(closure.cancelled_trips)} trips are
+								cancelled from end to end{closure.kind === 'corridor'
+									? ', also beyond the closed stretch'
+									: ''}, and nothing replaces them: no short runs, no extra buses. The loss is an
+								upper bound.
+							{/if}
 						</p>
 					{:else if grid}
 						<div class="field-group">
@@ -448,10 +539,9 @@
 						/>
 					</div>
 					<p class="hint">
-						{#if change && without}
-							{measure === 'r' ? 'Places reached' : 'Places that reach it'} within {tau} minutes without
-							{REMOVAL_LABELS[without]}, less the same with every mode (median of the stations in a
-							hexagon).
+						{#if change && takenOut}
+							{measure === 'r' ? 'Places reached' : 'Places that reach it'} within {tau} minutes {disturbed},
+							less the same with the whole network (median of the stations in a hexagon).
 						{:else if change}
 							{measure === 'r' ? 'Places reached' : 'Places that reach it'} within {tau} minutes on
 							{DAY_LABELS[day]} from {time}, less the same on {DAY_LABELS[fromDay]} from {fromTime}
@@ -565,6 +655,31 @@
 									departures.
 								</p>
 							{/if}
+							{#if closureEach}
+								{#if closureEach.losses.length}
+									<table class="cantons profile">
+										<caption class="caps">Places reached in 60 min, by closure</caption>
+										<thead>
+											<tr>
+												<th scope="col">Closed or cut</th>
+												<th scope="col">Before</th>
+												<th scope="col">After</th>
+											</tr>
+										</thead>
+										<tbody>
+											{#each closureEach.losses as c (c.slug)}
+												<tr>
+													<th scope="row">{c.name}</th>
+													<td>{count(closureEach.all)}</td>
+													<td class:quiet={c.after < floor}>{count(c.after)}</td>
+												</tr>
+											{/each}
+										</tbody>
+									</table>
+								{:else}
+									<p class="hint">None of the closures takes a place within 60 min from here.</p>
+								{/if}
+							{/if}
 							{#if withoutEach}
 								<table class="cantons profile">
 									<caption class="caps">Places reached in 60 min without a mode</caption>
@@ -626,6 +741,104 @@
 								</p>
 							{/if}
 							<button type="button" class="quiet" onclick={clear}>Clear</button>
+						</section>
+					{/if}
+
+					{#if closure}
+						<section class="sect" aria-live="polite">
+							<span class="caps">What the closure does, journeys within 90 min</span>
+							<div class="figures">
+								<div class="figure">
+									<strong>{percent(closure.lost)}</strong>
+									<span>of the country's journeys cannot be made in 90 min any more</span>
+								</div>
+								<div class="figure">
+									<strong>{percent(closure.diverted)}</strong>
+									<span>
+										need another route{#if closure.extra_minutes.later.p50 !== null}; where that is
+											slower, by {closure.extra_minutes.later.p50} min in the middle case and {closure
+												.extra_minutes.later.p90} or more for one in ten{/if}
+									</span>
+								</div>
+							</div>
+							{#if closure.links_most.length}
+								<span class="caps">Where the diverted journeys go</span>
+								<ol class="rows">
+									{#each closure.links_most.slice(0, 5) as row, i (i)}
+										<li class="row">
+											<span class="n">{i + 1}</span>
+											<span class="what">{row.a} – {row.b}<small>{row.mode}</small></span>
+											<span class="value">+{count(row.gain)}</span>
+										</li>
+									{/each}
+								</ol>
+							{/if}
+							{#if closure.changes_most.length}
+								<span class="caps">Where they change instead</span>
+								<ol class="rows">
+									{#each closure.changes_most.slice(0, 5) as row, i (row.station)}
+										<li class="row">
+											<span class="n">{i + 1}</span>
+											<span class="what">{row.station}</span>
+											<span class="value">+{count(row.gain)}</span>
+										</li>
+									{/each}
+								</ol>
+							{/if}
+							<p class="hint">
+								A journey is one station, one of six departures and one place. It counts once,
+								however many people make it.
+							</p>
+						</section>
+					{/if}
+
+					{#if data.closures}
+						{@const single = data.closures.summary.alternatives}
+						<section class="sect">
+							<span class="caps">How much each corridor carries</span>
+							<table class="cantons">
+								<thead>
+									<tr>
+										<th scope="col">Closed</th>
+										<th scope="col">R(60) lost</th>
+										<th scope="col">Journeys lost</th>
+										<th scope="col">Diverted</th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each corridors as s (s.slug)}
+										<tr>
+											<th scope="row">{s.name}</th>
+											<td>{percent(s.r60_lost)}</td>
+											<td>{percent(s.lost)}</td>
+											<td>{percent(s.diverted)}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+							<p class="hint apart">
+								Shares of the whole country: R(60) summed over all stations, and journeys within 90
+								min.
+							</p>
+							<span class="caps">Without changes at one station</span>
+							<ol class="rows">
+								{#each interchanges.slice(0, 5) as s, i (s.slug)}
+									<li class="row">
+										<span class="n">{i + 1}</span>
+										<span class="what">{s.name}</span>
+										<span class="value">−{percent(s.r60_lost)} R(60)</span>
+									</li>
+								{/each}
+							</ol>
+							<p class="hint">
+								Close the one link most trips use at each station, and {count(
+									single.losing_over_half
+								)}
+								of {count(single.stations)} stations lose more than half of their places within 60 min.
+								At
+								{count(single.only_link)} stations every trip uses that link, so closing it leaves only
+								a walk to another stop.
+							</p>
 						</section>
 					{/if}
 
@@ -759,8 +972,8 @@
 						? ` ${formatDate(grid.days[day])}`
 						: data
 							? ` ${formatDate(data.index.date)}`
-							: ''}, six departures five minutes apart from {time}{without
-						? `, without ${REMOVAL_LABELS[without]}`
+							: ''}, six departures five minutes apart from {time}{disturbed
+						? `, ${disturbed}`
 						: ''}.
 				</span>
 				<span>

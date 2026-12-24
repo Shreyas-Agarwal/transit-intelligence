@@ -10,6 +10,7 @@ import {
 	binLabels,
 	binOf,
 	cantonRows,
+	closureLosses,
 	lorenzPath,
 	nearestStation,
 	nice,
@@ -166,5 +167,21 @@ describe('modes', () => {
 			'bus 95%, rail 62%, tram 17%'
 		);
 		expect(usesText({ rail: 0.5, bus: 0.5 }, 1)).toBe('bus 50%');
+	});
+});
+
+describe('closures at a station', () => {
+	const table = { idx: [4, 9], all: [100, 50], a: [40, 50], b: [100, 50], c: [10, 50], d: [40, 0] };
+
+	it('lists only those that take reach away, the largest loss first', () => {
+		expect(closureLosses(table, 0, ['d', 'b', 'a', 'c'])).toEqual([
+			{ slug: 'c', after: 10 },
+			{ slug: 'a', after: 40 },
+			{ slug: 'd', after: 40 }
+		]);
+	});
+
+	it('is empty where nothing is lost, and leaves out a closure it does not know', () => {
+		expect(closureLosses(table, 1, ['a', 'b', 'c', 'x'])).toEqual([]);
 	});
 });
