@@ -20,5 +20,10 @@
   // (two "## Status" under the same H1) still get caught. (This is the one
   // rule tuned rather than fixed-then-left-default: the repeated headings are
   // a genuine, deliberate structural pattern, not a defect.)
-  "MD024": { "siblings_only": true }
+  "MD024": { "siblings_only": true },
+
+  // README.md lays its screenshots out in a captioned HTML table, which
+  // Markdown cannot express. Only the tags that needs are allowed; any other
+  // inline HTML is still flagged.
+  "MD033": { "allowed_elements": ["p", "img", "table", "tr", "td", "br", "sub"] }
 }
