@@ -6,8 +6,9 @@ Transit Intelligence models the whole Swiss public transport network, all 34,735
 
 [**Live site**](https://transit.agarwal.systems) · [Architecture](docs/ARCHITECTURE.md) · [Research notes](docs/research/) · [Decision records](docs/architecture/adr/README.md) · [Roadmap](docs/roadmap/!readme.md)
 
-<!-- Screenshot: Access page, R(60) on resolution 7 hexagons, weekday 12:00, whole country. Save as docs/assets/access-national.png -->
-<!-- ![Reachability within 60 minutes from every station in Switzerland, on H3 hexagons](docs/assets/access-national.png) -->
+<p align="center">
+  <img src="docs/assets/access-national.png" alt="The Access page: Switzerland on H3 hexagons, coloured by the places reachable within 60 minutes from a station, weekday 12:00" />
+</p>
 
 ---
 
@@ -21,6 +22,17 @@ Every station is an origin and every one of the 23,490 places in Switzerland is 
 - **Time.** Weekday, Saturday and Sunday, first departures from 06:00 to 23:00. Any cell can be compared with any other ("change from"), so the evening collapse of rural service becomes a map, not a statistic.
 - **One station.** Pick a station and the places it reaches are drawn on top, with its profile through the day.
 - **Inequality.** A land-weighted Gini and Lorenz curve at resolutions 6, 7 and 8, shown side by side because the coefficient depends on the cell size.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/access-change.png" alt="Change in places reached within 60 minutes between weekday 06:00 and 23:00, on hexagons, in orange" /><br><sub>Weekday 23:00 against 06:00: the rural network is gone by night (orange is a loss).</sub></td>
+    <td width="50%"><img src="docs/assets/access-night.png" alt="Places reached within 60 minutes on a Sunday at 23:00" /><br><sub>Sunday 23:00: only the main lines still reach anywhere.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/access-station.png" alt="The places reachable within 90 minutes from one station in Chur, drawn over the hexagons" /><br><sub>One station (Chur) and the places it reaches.</sub></td>
+    <td width="50%"><img src="docs/assets/municipalities.png" alt="Swiss municipalities coloured by places reached in 60 minutes, the lowest tenth outlined" /><br><sub>Municipalities, with the lowest tenth of reach outlined.</sub></td>
+  </tr>
+</table>
 
 ### Weak points (Analysis)
 
