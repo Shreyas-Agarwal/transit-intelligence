@@ -56,7 +56,7 @@ sha2 = "0.11"
 walkdir = "2"
 
 # zip archive reading/extraction
-zip = "2"
+zip = "9"
 
 # CSV -> Parquet conversion (bytes-format conversion only, no GTFS-typed
 # reasoning — every column is read/written as Utf8; see ckan's parquet.rs)
